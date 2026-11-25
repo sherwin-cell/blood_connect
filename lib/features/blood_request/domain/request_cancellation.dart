@@ -1,12 +1,14 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/constants/statuses.dart';
+import 'request_fulfillment.dart';
 
 /// Why cancelling a request needs PRC's review (X2, Chapter 3 Sprint 9).
 enum CancellationReviewReason {
   confirmedDonor('A donor has been confirmed by PRC'),
   prcStock('PRC has reserved blood for this request'),
-  readyForPickup('Blood is ready for pickup');
+  readyForPickup('Blood is ready for pickup'),
+  unitsReleased('Blood has already been released for this request');
 
   const CancellationReviewReason(this.label);
   final String label;
@@ -65,8 +67,8 @@ abstract final class RequestCancellation {
   /// cancel directly. PRC has committed blood when it confirmed a donor
   /// (matchedDonorCodes, kept even if that donor later withdrew; or status
   /// matched), holds a CURRENT PRC stock reservation (prcStock.reservedUnits
-  /// is a number > 0; prcStockNotices is only the notice log), or the blood
-  /// is ready for pickup.
+  /// is a number > 0; prcStockNotices is only the notice log), the blood
+  /// is ready for pickup, or units were already released (Step 4).
   static List<CancellationReviewReason> reviewReasons(
     Map<String, dynamic> data,
   ) {
@@ -79,7 +81,10 @@ abstract final class RequestCancellation {
           status == RequestStatus.matched)
         CancellationReviewReason.confirmedDonor,
       if (reserved is num && reserved > 0) CancellationReviewReason.prcStock,
-      if (status == 'ready_for_pickup') CancellationReviewReason.readyForPickup,
+      if (status == RequestStatus.readyForPickup)
+        CancellationReviewReason.readyForPickup,
+      if (FulfillmentQuantities.of(data).released > 0)
+        CancellationReviewReason.unitsReleased,
     ];
   }
 

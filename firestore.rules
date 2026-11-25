@@ -29,14 +29,26 @@ service cloud.firestore {
     // Request statuses the requester may still cancel from.
     // Keep in sync with RequestStatus.inProgress in the app.
     function cancellableRequestStatuses() {
-      return ['pending', 'approved', 'active', 'matched'];
+      return ['pending', 'approved', 'active', 'matched', 'ready_for_pickup'];
+    }
+
+    // Units released to the requester (Step 4): fulfillment.releasedFromStock
+    // + releasedFromDonors, as whole numbers (anything else counts as 0).
+    function releasedCount(data, key) {
+      let f = data.get('fulfillment', null);
+      return f is map && f.get(key, 0) is int && f.get(key, 0) > 0 ? f.get(key, 0) : 0;
+    }
+
+    function releasedUnits(data) {
+      return releasedCount(data, 'releasedFromStock') + releasedCount(data, 'releasedFromDonors');
     }
 
     // PRC has committed blood to the request, so cancelling it needs PRC's
     // review (X2): a PRC-confirmed donor (matchedDonorCodes, kept even if
     // that donor later withdrew; or status matched), a CURRENT PRC stock
     // reservation (prcStock.reservedUnits > 0; prcStockNotices is only the
-    // notice log), or blood ready for pickup.
+    // notice log), blood ready for pickup, or units already released to
+    // the requester (Step 4).
     // Same check: RequestCancellation (app), cancellationReviewReasons
     // (admin portal).
     function bloodCommitted(data) {
@@ -47,6 +59,48 @@ service cloud.firestore {
           stock is map
           && stock.get('reservedUnits', 0) is number
           && stock.get('reservedUnits', 0) > 0
+        )
+        || releasedUnits(data) > 0;
+    }
+
+    // Step 4 fulfillment records on blood_requests/{id}, written only by
+    // PRC (admin portal, one transaction per action) and the backend.
+    function fulfillmentFields() {
+      return ['donorCollections', 'fulfillment', 'pickup', 'fulfillmentLog',
+              'fulfillmentRevision'];
+    }
+
+    // Backstop for an admin client write that touches the fulfillment
+    // records or the PRC reservation: exactly one new history entry
+    // (by this admin), the earlier history unchanged, the revision +1 (a
+    // stale or repeated form is refused), and released counts never lower.
+    // The per-offer arithmetic is checked by the portal's transaction and
+    // its log replay; rules cannot add up a map.
+    function validFulfillmentWrite() {
+      let before = resource.data;
+      let after = request.resource.data;
+      let oldLog = before.get('fulfillmentLog', []);
+      let newLog = after.get('fulfillmentLog', []);
+      let f = after.get('fulfillment', {});
+      return !after.diff(before).affectedKeys().hasAny(fulfillmentFields().concat(['prcStock']))
+        || (
+          oldLog is list
+          && newLog is list
+          && newLog.size() == oldLog.size() + 1
+          && (oldLog.size() == 0 || newLog[0:oldLog.size()] == oldLog)
+          && newLog[oldLog.size()] is map
+          && newLog[oldLog.size()].get('id', '') is string
+          && newLog[oldLog.size()].get('id', '') != ''
+          && newLog[oldLog.size()].get('type', '') is string
+          && newLog[oldLog.size()].get('by', '') == request.auth.uid
+          && newLog[oldLog.size()].get('at', null) is timestamp
+          && after.get('fulfillmentRevision', -1) is int
+          && after.get('fulfillmentRevision', -1) == before.get('fulfillmentRevision', 0) + 1
+          && f is map
+          && f.get('releasedFromStock', 0) is int
+          && f.get('releasedFromDonors', 0) is int
+          && f.get('releasedFromStock', 0) >= releasedCount(before, 'releasedFromStock')
+          && f.get('releasedFromDonors', 0) >= releasedCount(before, 'releasedFromDonors')
         );
     }
 
@@ -577,14 +631,15 @@ service cloud.firestore {
           'reviewedBy',
           'reviewedAt',
           'matchedDonorCodes'
-        ]);
+        ])
+        && !request.resource.data.keys().hasAny(fulfillmentFields());
 
       // PRC administrators may manage request statuses.
       // Request owners may edit ordinary request fields
       // but cannot change ownership or status directly,
       // except to cancel a request that is still in progress (directly
       // while PRC has committed no blood; otherwise by asking PRC).
-      allow update: if isAdmin() || (
+      allow update: if (isAdmin() && validFulfillmentWrite()) || (
         // Direct cancellation, with a reason (X2).
         isRequestOwner(resource.data)
         && resource.data.get('status', '') in cancellableRequestStatuses()
@@ -664,7 +719,13 @@ service cloud.firestore {
             // prc_stock/) and PRC's review checklist (admin portal).
             'prcStock',
             'prcStockNotices',
-            'reviewChecklist'
+            'reviewChecklist',
+            // Step 4 fulfillment records (admin portal / backend only).
+            'donorCollections',
+            'fulfillment',
+            'pickup',
+            'fulfillmentLog',
+            'fulfillmentRevision'
           ])
       );
 
@@ -713,9 +774,21 @@ service cloud.firestore {
           && !request.resource.data.keys().hasAny(offerIdentityFields())
           && !request.resource.data.keys().hasAny(['donorCode'])
           && !request.resource.data.keys().hasAny(offerDonationRecordFields())
-          && get(
-            /databases/$(database)/documents/blood_requests/$(requestId)
-          ).data.get('status', '') in ['active', 'approved']
+          // Ready for Pickup (Step 4) stays open to donors only while PRC's
+          // summary says units are still needed from new donors.
+          && (
+            get(
+              /databases/$(database)/documents/blood_requests/$(requestId)
+            ).data.get('status', '') in ['active', 'approved']
+            || (
+              get(
+                /databases/$(database)/documents/blood_requests/$(requestId)
+              ).data.get('status', '') == 'ready_for_pickup'
+              && get(
+                /databases/$(database)/documents/request_summaries/$(requestId)
+              ).data.get('acceptingOffers', false) == true
+            )
+          )
           // Not on your own request.
           && !isRequestOwner(get(
             /databases/$(database)/documents/blood_requests/$(requestId)

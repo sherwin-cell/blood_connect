@@ -7,8 +7,8 @@ library;
 
 /// `blood_requests/{id}.status`
 ///
-/// Lifecycle: pending → approved/active → matched → fulfilled,
-/// with cancelled / rejected / expired as terminal states.
+/// Lifecycle: pending → approved/active → matched → ready_for_pickup →
+/// fulfilled, with cancelled / rejected / expired as terminal states.
 abstract final class RequestStatus {
   /// Submitted, waiting for PRC/admin review.
   static const pending = 'pending';
@@ -21,6 +21,12 @@ abstract final class RequestStatus {
 
   /// Enough donor offers have been accepted.
   static const matched = 'matched';
+
+  /// PRC confirmed blood is ready for release; the requester follows PRC's
+  /// pickup arrangements within the pickup window (Step 4). Units may be
+  /// released in parts; the request stays here or returns to approved /
+  /// matched until every unit is released.
+  static const readyForPickup = 'ready_for_pickup';
 
   /// Blood was received; request is closed.
   static const fulfilled = 'fulfilled';
@@ -37,8 +43,19 @@ abstract final class RequestStatus {
   /// Requests donors can see and offer to.
   static const openToDonors = [approved, active];
 
+  /// Statuses whose donor summary may accept offers: [openToDonors], plus
+  /// Ready for Pickup while PRC's summary says units are still needed from
+  /// new donors (`request_summaries.acceptingOffers`, Step 4).
+  static const listedForDonors = [approved, active, readyForPickup];
+
   /// Requests that are still in progress; a user may only have one.
-  static const inProgress = [pending, approved, active, matched];
+  static const inProgress = [
+    pending,
+    approved,
+    active,
+    matched,
+    readyForPickup,
+  ];
 
   static bool isOpenToDonors(String? status) =>
       openToDonors.contains(status?.trim().toLowerCase());
@@ -60,6 +77,8 @@ abstract final class RequestStatus {
         return 'Open to donors';
       case matched:
         return 'Donor matched';
+      case readyForPickup:
+        return 'Ready for pickup';
       case fulfilled:
         return 'Fulfilled';
       case cancelled:

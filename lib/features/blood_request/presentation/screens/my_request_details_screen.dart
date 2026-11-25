@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/constants/statuses.dart';
 import '../../../donor/presentation/screens/matched_donor_detail_screen.dart';
+import '../../../history/domain/history_entries.dart';
 import '../../../verification/presentation/verification_gate.dart';
 import '../../data/blood_request_repository.dart';
 import '../../domain/request_progress.dart';
@@ -157,6 +158,21 @@ class _MyRequestDetailsScreenState extends State<MyRequestDetailsScreen> {
                     RequestInfoRows(
                       rows: [
                         ...RequestInfoRows.basic(p),
+                        if (p.fulfillment != null) ...[
+                          (
+                            'Units Released',
+                            RequestInfoRows.value(p.fulfillment!.releasedText),
+                          ),
+                          if (p.fulfillment!.remaining > 0)
+                            (
+                              p.status == RequestStatus.fulfilled
+                                  ? 'Not Released'
+                                  : 'Not Yet Released',
+                              RequestInfoRows.value(
+                                unitsLabel(p.fulfillment!.remaining),
+                              ),
+                            ),
+                        ],
                         if (p.component != null)
                           ('Component', RequestInfoRows.value(p.component!)),
                         if (p.patientName != null)

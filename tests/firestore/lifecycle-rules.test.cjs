@@ -22,6 +22,8 @@ const {
   collectionGroup,
   query,
   where,
+  serverTimestamp,
+  writeBatch,
 } = require("firebase/firestore");
 
 const PROJECT_ID = "blood-connect-12ac2";
@@ -177,11 +179,13 @@ async function main() {
 
   const db = (uid) => testEnv.authenticatedContext(uid).firestore();
 
+  // The app's direct cancel (X2): server times, a reason, exact fields.
   const cancel = (uid) => ({
     status: "cancelled",
     cancelledBy: uid,
-    cancelledAt: new Date(),
+    cancelledAt: serverTimestamp(),
     cancellationReason: "Patient transferred",
+    updatedAt: serverTimestamp(),
   });
 
   try {
@@ -322,10 +326,17 @@ async function main() {
     await seed();
     await test(
       "Requester can close the donor-facing summary when cancelling",
-      () => updateDoc(doc(db(requesterId), "request_summaries", "open-req"), {
-        status: "cancelled",
-        updatedAt: new Date(),
-      }),
+      // Only in the same write that cancels the request (getAfter in the rules).
+      () => {
+        const requesterDb = db(requesterId);
+        const batch = writeBatch(requesterDb);
+        batch.update(doc(requesterDb, "blood_requests", "open-req"), cancel(requesterId));
+        batch.update(doc(requesterDb, "request_summaries", "open-req"), {
+          status: "cancelled",
+          updatedAt: serverTimestamp(),
+        });
+        return batch.commit();
+      },
       true
     );
 
@@ -345,7 +356,7 @@ async function main() {
       donorId: uid,
       donorBloodType: "O+",
       status: "pending",
-      createdAt: new Date(),
+      createdAt: serverTimestamp(),
     });
 
     await seed();
@@ -403,8 +414,8 @@ async function main() {
       "Donor can withdraw their pending offer",
       () => updateDoc(doc(db(donorId), "blood_requests", "open-req", "offers", "offer-1"), {
         status: "withdrawn",
-        withdrawnAt: new Date(),
-        updatedAt: new Date(),
+        withdrawnAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       }),
       true
     );

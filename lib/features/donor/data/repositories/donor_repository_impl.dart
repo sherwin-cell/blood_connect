@@ -19,12 +19,14 @@ class DonorRepositoryImpl {
   // DONOR -> OPEN REQUESTS (anonymised summaries)
   // ================================================================
 
-  /// Every request open to donors, newest first. Donors offer only on
-  /// their own blood type (enforced by firestore.rules); the rest are shown
-  /// read-only. Sorted here so no extra composite index is needed.
+  /// Every request listed for donors, newest first (callers keep those that
+  /// are [RequestSummary.isOpen]: a Ready for Pickup request only while
+  /// donors are still needed). Donors offer only on their own blood type
+  /// (enforced by firestore.rules); the rest are shown read-only. Sorted
+  /// here so no extra composite index is needed.
   Stream<List<RequestSummary>> openSummaries() => _firestore
       .collection('request_summaries')
-      .where('status', whereIn: RequestStatus.openToDonors)
+      .where('status', whereIn: RequestStatus.listedForDonors)
       .snapshots()
       .map((s) {
         final list = [

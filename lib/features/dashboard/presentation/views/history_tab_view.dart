@@ -208,7 +208,7 @@ class _RequestHistory extends StatelessWidget {
                     summary: entry.summary,
                     place: entry.hospital,
                     date: entry.date,
-                    badge: _requestBadge(entry.status),
+                    badge: _requestBadge(entry),
                     onTap: () => _showRequestDetails(context, entry),
                   ),
               ],
@@ -224,10 +224,14 @@ class _RequestHistory extends StatelessWidget {
   }
 }
 
-_Badge _requestBadge(String status) {
-  switch (status) {
+_Badge _requestBadge(RequestHistoryEntry entry) {
+  switch (entry.status) {
     case RequestStatus.fulfilled:
-      return const _Badge('Fulfilled', _BadgeTone.green);
+      return entry.isPartiallyFulfilled
+          ? const _Badge('Partially Fulfilled', _BadgeTone.amber)
+          : entry.isClosedShort
+          ? const _Badge('No Units Released', _BadgeTone.amber)
+          : const _Badge('Fulfilled', _BadgeTone.green);
     case RequestStatus.expired:
       return const _Badge('Expired', _BadgeTone.amber);
     case RequestStatus.rejected:
@@ -242,17 +246,33 @@ void _showRequestDetails(BuildContext context, RequestHistoryEntry e) {
     context,
     title: 'Blood Request Details',
     reference: e.reference,
-    badge: _requestBadge(e.status),
+    badge: _requestBadge(e),
     rows: [
+      if (e.isClosedShort) ('Status', e.statusLabel),
       ('Blood type', e.bloodType),
       ('Units', unitsLabel(e.units)),
+      if (e.fulfillment != null) ...[
+        (
+          'Units released',
+          '${e.fulfillment!.released} of ${unitsLabel(e.fulfillment!.requested)}',
+        ),
+        if (e.fulfillment!.remaining > 0)
+          ('Not released', unitsLabel(e.fulfillment!.remaining)),
+      ],
       if (e.component != null) ('Component', e.component!),
       ('Hospital', e.hospital),
       if (e.patientName != null) ('Patient', e.patientName!),
       ('Requested on', _formatDate(e.createdAt)),
       if (e.neededBy != null) ('Needed by', _formatDate(e.neededBy)),
       if (e.closedAt != null)
-        ('${RequestStatus.label(e.status)} on', _formatDate(e.closedAt)),
+        (
+          '${e.isPartiallyFulfilled
+              ? 'Completed'
+              : e.isClosedShort
+              ? 'Closed'
+              : RequestStatus.label(e.status)} on',
+          _formatDate(e.closedAt),
+        ),
       if (e.reason != null) ('Reason', e.reason!),
     ],
   );

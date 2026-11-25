@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/constants/statuses.dart';
 import '../../../core/utils/blood_compatibility.dart';
+import '../../blood_request/domain/request_fulfillment.dart';
 
 /// Facility shown when a donation has no hospital on record.
 const prcFacility = 'Philippine Red Cross - Sorsogon';
@@ -59,6 +60,7 @@ class RequestHistoryEntry {
     this.closedAt,
     this.neededBy,
     this.reason,
+    this.fulfillment,
   });
 
   /// Request statuses that belong in History rather than Activity.
@@ -82,6 +84,22 @@ class RequestHistoryEntry {
 
   /// Why it was cancelled or rejected, when recorded.
   final String? reason;
+
+  /// Requested / released units PRC recorded (Step 4); null for requests
+  /// closed before release records existed (shown as before, no count).
+  final FulfillmentProgress? fulfillment;
+
+  /// Fulfilled with fewer units released than requested (closing short).
+  bool get isPartiallyFulfilled =>
+      status == RequestStatus.fulfilled && (fulfillment?.isPartial ?? false);
+
+  /// Fulfilled with fewer units released than requested (some or none).
+  bool get isClosedShort =>
+      status == RequestStatus.fulfilled && (fulfillment?.isShort ?? false);
+
+  /// "Completed — Partially Fulfilled", "Fulfilled", "Cancelled", ...
+  String get statusLabel =>
+      isClosedShort ? fulfillment!.closingLabel : RequestStatus.label(status);
 
   String get reference => historyReference('BR', id, createdAt);
 
@@ -123,6 +141,7 @@ class RequestHistoryEntry {
       patientName: _text(data['patientName']),
       createdAt: readHistoryDate(data['createdAt']),
       closedAt: closedAt,
+      fulfillment: FulfillmentProgress.of(data),
       neededBy: readHistoryDate(
         data['neededByDate'] ?? data['requiredDate'] ?? data['neededBy'],
       ),

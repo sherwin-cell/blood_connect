@@ -110,6 +110,7 @@ class RequestMatch {
     RequestStatus.approved,
     RequestStatus.active,
     RequestStatus.matched,
+    RequestStatus.readyForPickup,
     RequestStatus.fulfilled,
   ];
 

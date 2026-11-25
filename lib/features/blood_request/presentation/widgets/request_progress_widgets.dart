@@ -103,7 +103,15 @@ class RequestStatusCallout extends StatelessWidget {
   /// Optional small label above the title, e.g. "Current Status".
   final String? heading;
 
-  IconData get _icon => switch (progress.tone) {
+  IconData get _icon => progress.isPickupOverdue
+      ? Icons.schedule_outlined
+      : progress.pickup != null
+      ? Icons.inventory_2_outlined
+      : progress.isClosedShort
+      ? Icons.task_alt
+      : _toneIcon;
+
+  IconData get _toneIcon => switch (progress.tone) {
     ProgressTone.amber => Icons.manage_search_rounded,
     ProgressTone.blue => Icons.people_alt_outlined,
     ProgressTone.green => Icons.check_circle_outline,
@@ -210,7 +218,8 @@ class RequestInfoRows extends StatelessWidget {
   }
 }
 
-/// The 4-step vertical Request Progress timeline.
+/// The 5-step vertical Request Progress timeline (Submitted, Under Review,
+/// Donor Matching, Ready for Pickup, Fulfilled).
 class RequestProgressTimeline extends StatelessWidget {
   const RequestProgressTimeline({super.key, required this.steps});
 

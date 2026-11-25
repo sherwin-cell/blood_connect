@@ -21,6 +21,7 @@ class RequestSummary {
     this.hospitalName,
     this.neededBy,
     this.createdAt,
+    this.acceptingOffers,
   });
 
   final String id;
@@ -34,6 +35,11 @@ class RequestSummary {
   final String? hospitalName;
   final DateTime? neededBy;
   final DateTime? createdAt;
+
+  /// Written by PRC (admin portal and backend) since Step 4: open to donors
+  /// AND units still needed from new donors. Null on older summaries, which
+  /// fall back to the status and outstanding units.
+  final bool? acceptingOffers;
 
   static String? _text(dynamic v) {
     if (v == null) return null;
@@ -60,12 +66,27 @@ class RequestSummary {
       hospitalName: _text(data['hospitalName']),
       neededBy: _date(data['neededByDate']),
       createdAt: _date(data['createdAt']),
+      acceptingOffers: data['acceptingOffers'] is bool
+          ? data['acceptingOffers'] as bool
+          : null,
     );
   }
 
-  /// Open to donor offers: PRC opened it and some units are still
-  /// outstanding (PRC's stock does not already cover every unit).
-  bool get isOpen => RequestStatus.isOpenToDonors(status) && units > 0;
+  /// Open to donor offers. Visibility follows the units still needed, not
+  /// the status alone: a Ready for Pickup request (some units ready) stays
+  /// open while PRC still needs donors for the rest. firestore.rules check
+  /// the same `acceptingOffers` before accepting an offer on it.
+  bool get isOpen {
+    if (acceptingOffers != null) {
+      return acceptingOffers! &&
+          RequestStatus.listedForDonors.contains(status) &&
+          units > 0;
+    }
+    // Older summaries: PRC opened it and PRC's stock does not already cover
+    // every unit.
+    return RequestStatus.isOpenToDonors(status) && units > 0;
+  }
+
   bool get isUrgent => urgency == RequestUrgency.urgent;
   String get hospital => hospitalName ?? 'Hospital shared by PRC';
 

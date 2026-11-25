@@ -1,8 +1,10 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:intl/intl.dart';
 
 import '../../../core/constants/statuses.dart';
 import '../../history/domain/history_entries.dart';
 import 'request_cancellation.dart';
+import 'request_fulfillment.dart';
 
 /// How a step of the Request Progress timeline is drawn.
 enum ProgressStepState { done, active, upcoming, stopped }
@@ -19,27 +21,76 @@ class ProgressStep {
 }
 
 /// A blood request as the requester sees it in Activity and Request
-/// Details: chip label, status callout and the 4-step progress, all derived
-/// from the live `status` (PRC drives every change after submission).
+/// Details: chip label, status callout and the 5-step progress, all derived
+/// from the live `status` and PRC's release records (PRC drives every change
+/// after submission).
 class RequestProgress {
   RequestProgress._({
     required this.id,
     required this.data,
     required this.status,
+    required this.now,
   });
 
-  factory RequestProgress.fromFirestore(String id, Map<String, dynamic> data) =>
-      RequestProgress._(
-        id: id,
-        data: data,
-        status:
-            data['status']?.toString().trim().toLowerCase() ??
-            RequestStatus.pending,
-      );
+  /// [now] decides whether the pickup deadline has passed (tests pass one).
+  factory RequestProgress.fromFirestore(
+    String id,
+    Map<String, dynamic> data, {
+    DateTime? now,
+  }) => RequestProgress._(
+    id: id,
+    data: data,
+    status:
+        data['status']?.toString().trim().toLowerCase() ??
+        RequestStatus.pending,
+    now: now ?? DateTime.now(),
+  );
 
   final String id;
   final Map<String, dynamic> data;
   final String status;
+  final DateTime now;
+
+  // --- Step 4: pickup window and partial fulfillment -----------------------
+
+  String get _readyStepSubtitle {
+    final p = pickup;
+    if (p != null && p.deadline != null) {
+      return isPickupOverdue
+          ? 'Pickup time passed (${formatDeadline(p.deadline!)}). PRC will contact you.'
+          : '${unitsLabel(p.units)} ready. Pick up by ${formatDeadline(p.deadline!)}.';
+    }
+    return releasedText ??
+        'PRC confirms the blood is ready and how to pick it up.';
+  }
+
+  /// Units ready, PRC's instructions and the deadline while blood is ready.
+  PickupWindow? get pickup =>
+      status == RequestStatus.readyForPickup ? PickupWindow.of(data) : null;
+
+  bool get isPickupOverdue => pickup?.isOverdue(now) ?? false;
+
+  /// Requested / released / remaining once PRC records releases (null for
+  /// requests without a release record, e.g. closed before Step 4).
+  FulfillmentProgress? get fulfillment => FulfillmentProgress.of(data);
+
+  /// Fulfilled with fewer units released than requested (closing short):
+  /// "Completed — Partially Fulfilled" or "Closed — No Units Released".
+  bool get isClosedShort =>
+      status == RequestStatus.fulfilled && (fulfillment?.isShort ?? false);
+
+  /// Closed short with some units released.
+  bool get isPartiallyFulfilled =>
+      status == RequestStatus.fulfilled && (fulfillment?.isPartial ?? false);
+
+  /// "2 of 3 units released", once anything was released.
+  String? get releasedText {
+    final f = fulfillment;
+    return f != null && f.released > 0 ? f.releasedText : null;
+  }
+
+  static String formatDeadline(DateTime d) =>
+      DateFormat('MMM d, h:mm a').format(d);
 
   static const prc = 'PRC-Sorsogon';
 
@@ -121,7 +172,10 @@ class RequestProgress {
     RequestStatus.pending => 'Under Review',
     RequestStatus.approved || RequestStatus.active => 'Finding Donors',
     RequestStatus.matched => 'Donor Matched',
-    RequestStatus.fulfilled => 'Fulfilled',
+    RequestStatus.readyForPickup =>
+      isPickupOverdue ? 'Pickup Time Passed' : 'Ready for Pickup',
+    RequestStatus.fulfilled =>
+      isClosedShort ? fulfillment!.closingLabel : 'Fulfilled',
     RequestStatus.rejected => 'Not Approved',
     RequestStatus.cancelled => 'Cancelled',
     RequestStatus.expired => 'Expired',
@@ -134,7 +188,11 @@ class RequestProgress {
   ProgressTone get _statusTone => switch (status) {
     RequestStatus.pending => ProgressTone.amber,
     RequestStatus.approved || RequestStatus.active => ProgressTone.blue,
-    RequestStatus.matched || RequestStatus.fulfilled => ProgressTone.green,
+    RequestStatus.readyForPickup =>
+      isPickupOverdue ? ProgressTone.amber : ProgressTone.green,
+    RequestStatus.fulfilled =>
+      isClosedShort ? ProgressTone.amber : ProgressTone.green,
+    RequestStatus.matched => ProgressTone.green,
     RequestStatus.rejected => ProgressTone.red,
     _ => ProgressTone.grey,
   };
@@ -147,7 +205,10 @@ class RequestProgress {
     RequestStatus.pending => 'Checking Blood Availability',
     RequestStatus.approved || RequestStatus.active => 'Looking for Donors',
     RequestStatus.matched => 'Donor Confirmed',
-    RequestStatus.fulfilled => 'Request Fulfilled',
+    RequestStatus.readyForPickup =>
+      isPickupOverdue ? 'Pickup Time Has Passed' : 'Blood Ready for Pickup',
+    RequestStatus.fulfilled =>
+      isClosedShort ? fulfillment!.closingLabel : 'Request Fulfilled',
     RequestStatus.rejected => 'Request Not Approved',
     RequestStatus.cancelled => 'Request Cancelled',
     RequestStatus.expired => 'Request Expired',
@@ -160,11 +221,38 @@ class RequestProgress {
           'stays open until PRC decides, and you will be notified.';
     }
     if (cancellationApprovedByPrc) {
-      return cancellationReason == null
+      final base = cancellationReason == null
           ? '$prc approved your cancellation request.'
           : '$prc approved your cancellation request: $cancellationReason';
+      if (releasedText == null) return base;
+      final sentence = base.endsWith('.') ? base : '$base.';
+      return '$sentence ${releasedText![0].toUpperCase()}${releasedText!.substring(1)} '
+          'before it was cancelled.';
     }
-    return _statusCalloutMessage;
+    final released = releasedText;
+    final message = _statusCalloutMessage;
+    // Partial releases on a request that is still open: say so.
+    if (released != null &&
+        RequestStatus.isInProgress(status) &&
+        status != RequestStatus.readyForPickup) {
+      return '$message So far: $released.';
+    }
+    return message;
+  }
+
+  String get _readyMessage {
+    final p = pickup;
+    if (p == null) return '$prc has blood ready for release.';
+    final units = p.units > 0 ? unitsLabel(p.units) : 'Blood';
+    final released = releasedText == null ? '' : ' ${releasedText!} so far.';
+    if (isPickupOverdue) {
+      return 'Pickup time has passed. PRC will contact you.$released';
+    }
+    final deadline = p.deadline == null
+        ? ''
+        : ' Pick up by ${formatDeadline(p.deadline!)}.';
+    final instructions = p.instructions.isEmpty ? '' : ' ${p.instructions}';
+    return '$units ready at $prc.$deadline$instructions$released';
   }
 
   String get _statusCalloutMessage => switch (status) {
@@ -178,9 +266,17 @@ class RequestProgress {
       '$prc has confirmed a donor for your request and will coordinate the '
           'blood release. PRC marks the request fulfilled once blood is '
           'released.',
+    RequestStatus.readyForPickup => _readyMessage,
     RequestStatus.fulfilled =>
-      '$prc has marked this request as fulfilled. We hope the patient '
-          'recovers soon.',
+      isPartiallyFulfilled
+          ? '$prc completed this request with ${fulfillment!.releasedText}; '
+                '${unitsLabel(fulfillment!.remaining)} could not be released. '
+                'Contact PRC if blood is still needed.'
+          : isClosedShort
+          ? '$prc closed this request with no units released. '
+                'Contact PRC if blood is still needed.'
+          : '$prc has marked this request as fulfilled. We hope the patient '
+                'recovers soon.',
     RequestStatus.rejected =>
       rejectionReason ??
           '$prc could not approve this request. You may submit a new one.',
@@ -194,17 +290,25 @@ class RequestProgress {
     _ => 'Status: ${RequestStatus.label(status)}',
   };
 
-  /// Request Submitted → Under Review → Donor Matching → Fulfilled.
+  /// Request Submitted → Under Review → Donor Matching (if needed) →
+  /// Ready for Pickup → Fulfilled.
   List<ProgressStep> get steps {
-    // How far the request got: 1 = submitted ... 4 = fulfilled.
+    // The step the request is on (index into the list below; 0 is
+    // Submitted). Matched waits for PRC to ready the blood, so both matched
+    // and ready_for_pickup are on step 3; fulfilled completes step 4.
     final reached = switch (status) {
       RequestStatus.pending => 1,
       RequestStatus.approved || RequestStatus.active => 2,
-      RequestStatus.matched => 3,
+      RequestStatus.matched || RequestStatus.readyForPickup => 3,
       RequestStatus.fulfilled => 4,
       RequestStatus.rejected => 1,
       // Closed early: show how far it got before closing.
-      _ => data['reviewedAt'] != null ? 2 : 1,
+      _ =>
+        (fulfillment?.released ?? 0) > 0
+            ? 3
+            : data['reviewedAt'] != null
+            ? 2
+            : 1,
     };
     final stoppedAt = switch (status) {
       RequestStatus.rejected => 1, // review failed
@@ -245,10 +349,13 @@ class RequestProgress {
         'If blood is not available, PRC finds a matching donor.',
         stateOf(2),
       ),
+      ProgressStep('Ready for Pickup', _readyStepSubtitle, stateOf(3)),
       ProgressStep(
-        'Request Fulfilled',
-        'PRC releases the blood and closes the request.',
-        stateOf(3),
+        isClosedShort ? fulfillment!.closingLabel : 'Request Fulfilled',
+        isClosedShort
+            ? 'PRC closed the request with ${fulfillment!.releasedText}.'
+            : 'PRC releases every unit and closes the request.',
+        stateOf(4),
       ),
     ];
   }
