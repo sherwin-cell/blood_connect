@@ -1,3 +1,5 @@
+import '../constants/statuses.dart';
+
 class BloodCompatibility {
   /// Checks whether a donor can be matched to a recipient/request.
   ///
@@ -121,33 +123,19 @@ class BloodCompatibility {
   }
 }
 
-/// Waiting period between whole-blood donations.
+/// Waiting period between donations.
 ///
-/// PRC records the authoritative `nextEligibleDonationDate` on
-/// `donors/{uid}` after each donation; this 56-day rule is only the fallback
-/// when PRC has not set one yet.
+/// The interval is PRC's decision (Chapter 1, "Next Eligible Donation
+/// Date"): the app never estimates it. PRC records `nextEligibleDonationDate`
+/// on `donors/{uid}` when it activates a donor and after each donation.
 abstract final class DonationInterval {
-  static const days = 56;
-
-  /// The first day the donor may give blood again.
-  ///
-  /// [prcNextEligible] (set by PRC) wins over the 56-day estimate from
-  /// [lastDonation]. Returns null when neither is known.
-  static DateTime? nextEligibleDate({
-    DateTime? lastDonation,
-    DateTime? prcNextEligible,
-  }) {
-    if (prcNextEligible != null) return _dateOnly(prcNextEligible);
-    if (lastDonation == null) return null;
-    final last = _dateOnly(lastDonation);
-    return DateTime(last.year, last.month, last.day + days);
-  }
-
-  /// Whether the waiting period is over on [today].
+  /// Whether PRC's [nextEligible] date has been reached on [today]
+  /// (default: today in the Philippines). False when PRC has not recorded a
+  /// date, matching DonorEligibility and firestore.rules.
   static bool isEligible(DateTime? nextEligible, {DateTime? today}) {
-    if (nextEligible == null) return true;
+    if (nextEligible == null) return false;
     return !_dateOnly(
-      today ?? DateTime.now(),
+      today ?? DonorEligibility.philippinesToday(),
     ).isBefore(_dateOnly(nextEligible));
   }
 

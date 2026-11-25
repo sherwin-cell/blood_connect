@@ -282,8 +282,8 @@ class DonationSummary {
   bool isEligible({DateTime? today}) =>
       DonationInterval.isEligible(nextEligible, today: today);
 
-  /// [donor] is `donors/{uid}`; PRC's `nextEligibleDonationDate` wins over
-  /// the 56-day estimate from the latest donation.
+  /// [donor] is `donors/{uid}`. The next eligible date is PRC's
+  /// `nextEligibleDonationDate` only; the app does not estimate it.
   factory DonationSummary.from(
     List<DonationHistoryEntry> entries, {
     Map<String, dynamic>? donor,
@@ -296,17 +296,12 @@ class DonationSummary {
       if (d != null && (last == null || d.isAfter(last))) last = d;
     }
 
-    final prcNext = donor == null
-        ? null
-        : DonorEligibility.nextEligibleDate(donor);
-
     return DonationSummary(
       completedCount: completed.length,
       lastDonation: last,
-      nextEligible: DonationInterval.nextEligibleDate(
-        lastDonation: last,
-        prcNextEligible: prcNext,
-      ),
+      nextEligible: donor == null
+          ? null
+          : DonorEligibility.nextEligibleDate(donor),
     );
   }
 }

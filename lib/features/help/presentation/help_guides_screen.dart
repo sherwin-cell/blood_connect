@@ -30,18 +30,21 @@ const helpSections = <HelpSection>[
           'Cross (PRC) makes the final decision during the medical screening '
           'before you donate.',
     ),
+    // The waiting period is PRC's decision; do not state a number here.
     HelpTopic(
       'How often can I donate?',
-      'Whole-blood donors usually wait at least 56 days (8 weeks) between '
-          'donations. After each donation PRC records your next eligible '
-          'date; you can see it in History > Donation. PRC may set a longer '
-          'interval, and the app follows the date PRC sets.',
+      'PRC decides how long you wait between donations. After each '
+          'donation, PRC records your next eligible donation date. You can '
+          'see it on your Donor Status Card in History > Donation, and you '
+          'can offer to donate again from that date.',
     ),
     HelpTopic(
       'Can I donate to any blood request?',
       'Blood-Connect matches donors to requests with exactly the same blood '
           'type (for example, A+ to A+). You will only be able to offer on '
-          'requests that match your blood type.',
+          'requests that match your blood type. Requests for other blood '
+          'types show a lock and limited details; you can tap Refer to '
+          'invite a friend instead.',
     ),
     HelpTopic(
       'What can stop me from donating today?',
@@ -64,16 +67,23 @@ const helpSections = <HelpSection>[
     HelpTopic(
       'How do I offer to help with a request?',
       'Open a matching request from Blood Requester in the Matching Center '
-          'or from Urgent Requests, read the medical eligibility notice, and '
-          'confirm your offer. PRC reviews offers and confirms the donors who '
-          'will donate. You can follow your offers in the Activity tab and '
-          'withdraw one while PRC has not completed it.',
+          '(or from its notification), read the medical eligibility notice, '
+          'and confirm your offer. PRC reviews offers and confirms the donors '
+          'who will donate. You can follow your offers in the Activity tab '
+          'and withdraw one while PRC has not completed it.',
+    ),
+    HelpTopic(
+      'Will the requester see my name?',
+      'No. When PRC confirms your offer, the requester sees only an '
+          'anonymous donor code (for example, DNR-0023) and your blood type, '
+          'never your name, contact details or photo. PRC coordinates the '
+          'donation with both of you.',
     ),
     HelpTopic(
       'What happens after I donate?',
       'PRC marks your offer as donated and records your next eligible date. '
-          'The donation then appears in History > Donation with your total '
-          'completed donations.',
+          'The donation then appears in History > Donation, together with '
+          'your Donor Status Card and total completed donations.',
     ),
   ]),
   HelpSection('Requesting Blood', Icons.bloodtype_outlined, [
@@ -83,6 +93,15 @@ const helpSections = <HelpSection>[
           'tab and fill in the patient, blood and hospital details. PRC '
           'reviews every request before donors can see it. You can have one '
           'request in progress at a time.',
+    ),
+    HelpTopic(
+      'What is a donor code (DNR-0023)?',
+      'When PRC confirms a donor for your request, you see that donor as an '
+          'anonymous code such as DNR-0023, with their blood type, in Matched '
+          'Donors. Donors stay anonymous: you will not see their name or '
+          'contact details, and you cannot message them; PRC coordinates the '
+          'donation. "Code pending" means PRC confirmed the donor and will '
+          'assign the code shortly.',
     ),
     HelpTopic(
       'Why did my request expire?',
@@ -127,7 +146,10 @@ const helpSections = <HelpSection>[
       'Who can see my information?',
       'PRC staff can see the details you submit so they can review '
           'requests, donors and verification. Donors see only the request '
-          'details they need to help.',
+          'details they need to help, never the patient\'s name or your '
+          'contact details. Requesters see confirmed donors only as an '
+          'anonymous donor code. Requesters and donors cannot contact each '
+          'other in the app; PRC is the go-between.',
     ),
     HelpTopic(
       'How do I contact PRC?',

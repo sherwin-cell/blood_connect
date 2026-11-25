@@ -5,14 +5,17 @@ import '../../../core/theme/app_theme.dart';
 import '../data/auth_service.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({super.key, this.authService});
+
+  /// Test hook; defaults to [AuthService].
+  final AuthService? authService;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _authService = AuthService();
+  late final AuthService _authService = widget.authService ?? AuthService();
   final _formKey = GlobalKey<FormState>();
 
   final _emailController = TextEditingController();

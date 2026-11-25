@@ -43,13 +43,18 @@ class RequestSummary {
 
   static DateTime? _date(dynamic v) => v is Timestamp ? v.toDate() : null;
 
+  /// [units] is what donors are asked for: `outstandingUnits` (units left
+  /// after PRC's reserved stock, written by the admin portal and backend),
+  /// or `unitsRequired` on summaries published before that field existed.
   factory RequestSummary.fromFirestore(String id, Map<String, dynamic> data) {
-    final units = data['unitsRequired'];
+    int? whole(dynamic v) => v is num ? v.toInt() : int.tryParse('${v ?? ''}');
+    final outstanding = whole(data['outstandingUnits']);
+    final required = whole(data['unitsRequired']) ?? 1;
     return RequestSummary(
       id: id,
       status: _text(data['status'])?.toLowerCase() ?? '',
       bloodType: (_text(data['bloodType']) ?? '').toUpperCase(),
-      units: units is num ? units.toInt() : int.tryParse('$units') ?? 1,
+      units: outstanding == null ? required : outstanding.clamp(0, required),
       component: _text(data['component']),
       urgency: _text(data['urgency']),
       hospitalName: _text(data['hospitalName']),
@@ -58,7 +63,9 @@ class RequestSummary {
     );
   }
 
-  bool get isOpen => RequestStatus.isOpenToDonors(status);
+  /// Open to donor offers: PRC opened it and some units are still
+  /// outstanding (PRC's stock does not already cover every unit).
+  bool get isOpen => RequestStatus.isOpenToDonors(status) && units > 0;
   bool get isUrgent => urgency == RequestUrgency.urgent;
   String get hospital => hospitalName ?? 'Hospital shared by PRC';
 

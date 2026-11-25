@@ -1,0 +1,121 @@
+import '../../../core/constants/statuses.dart';
+import '../../history/domain/history_entries.dart';
+
+/// Visual tone for a Donor Status Card value.
+enum DonorStatusTone { positive, waiting, blocked, neutral }
+
+/// One labelled value on the card.
+typedef DonorStatusItem = ({String value, DonorStatusTone tone});
+
+/// What the Donor Status Card shows (Chapter 1, Scope and Definition of
+/// Terms): confirmed blood type, last donation date, donation status,
+/// matching status and next eligible donation date, all from PRC records:
+/// `donors/{uid}` and the donor's offers. Nothing is estimated here.
+class DonorStatusCardData {
+  const DonorStatusCardData({
+    required this.bloodType,
+    required this.bloodTypeNote,
+    required this.lastDonation,
+    required this.donationStatus,
+    required this.matchingStatus,
+    required this.nextEligible,
+  });
+
+  final String bloodType;
+
+  /// Whether PRC has confirmed the blood type (activated donors).
+  final String bloodTypeNote;
+
+  /// Latest completed donation PRC recorded, or null.
+  final DateTime? lastDonation;
+  final DonorStatusItem donationStatus;
+  final DonorStatusItem matchingStatus;
+
+  /// PRC's `nextEligibleDonationDate`, or null when PRC has not recorded one.
+  final DateTime? nextEligible;
+
+  /// [donor] is `donors/{uid}` (null when the user never applied);
+  /// [offers] are the donor's offers; [entries] their donation history.
+  factory DonorStatusCardData.from({
+    required Map<String, dynamic>? donor,
+    required Iterable<Map<String, dynamic>> offers,
+    required List<DonationHistoryEntry> entries,
+  }) {
+    final rawType = (donor?['bloodType'] ?? '').toString().trim();
+    final known = rawType.isNotEmpty && rawType.toLowerCase() != 'unknown';
+    final activated = donor?['isDonor'] == true;
+
+    DateTime? last = readHistoryDate(donor?['lastDonationDate']);
+    for (final e in entries) {
+      final d = e.date;
+      if (e.isCompleted && d != null && (last == null || d.isAfter(last))) {
+        last = d;
+      }
+    }
+
+    return DonorStatusCardData(
+      bloodType: known ? rawType.toUpperCase() : 'Not yet known',
+      bloodTypeNote: !known
+          ? 'PRC records it during screening or your first donation.'
+          : activated
+          ? 'Confirmed by PRC'
+          : 'Declared in your application; PRC confirms it at screening.',
+      lastDonation: last,
+      donationStatus: _donationStatus(donor),
+      matchingStatus: _matchingStatus(offers),
+      nextEligible: donor == null
+          ? null
+          : DonorEligibility.nextEligibleDate(donor),
+    );
+  }
+
+  static DonorStatusItem _donationStatus(Map<String, dynamic>? donor) {
+    if (donor == null) {
+      return (value: 'Not a donor yet', tone: DonorStatusTone.neutral);
+    }
+    final application =
+        (donor['donorStatus'] ?? donor['applicationStatus'] ?? donor['status'])
+            ?.toString()
+            .trim()
+            .toLowerCase();
+    if (application == DonorStatus.rejected) {
+      return (value: 'Application not approved', tone: DonorStatusTone.blocked);
+    }
+    if (application != DonorStatus.approved) {
+      return (value: 'Application under review', tone: DonorStatusTone.waiting);
+    }
+    if (donor['isDonor'] != true) {
+      return (
+        value: 'Approved, awaiting screening',
+        tone: DonorStatusTone.waiting,
+      );
+    }
+    switch (donor['donationAvailabilityStatus']?.toString().trim()) {
+      case 'on_interval':
+        return (value: 'On donation interval', tone: DonorStatusTone.waiting);
+      // Same meaning as the admin portal's "Medical Hold".
+      case 'medical_hold':
+        return (value: 'On hold by PRC', tone: DonorStatusTone.blocked);
+    }
+    return donor['isAvailableForDonation'] == true
+        ? (value: 'Available to donate', tone: DonorStatusTone.positive)
+        : (value: 'Not available', tone: DonorStatusTone.blocked);
+  }
+
+  static DonorStatusItem _matchingStatus(
+    Iterable<Map<String, dynamic>> offers,
+  ) {
+    final statuses = [
+      for (final o in offers) o['status']?.toString().trim().toLowerCase(),
+    ];
+    if (statuses.any(
+      (s) => s == OfferStatus.approved || s == OfferStatus.legacyAccepted,
+    )) {
+      return (value: 'Confirmed by PRC', tone: DonorStatusTone.positive);
+    }
+    if (statuses.contains(OfferStatus.pending)) {
+      return (value: 'Offer waiting for PRC', tone: DonorStatusTone.waiting);
+    }
+    return (value: 'No active match', tone: DonorStatusTone.neutral);
+  }
+}

@@ -4,10 +4,12 @@ import 'package:google_sign_in/google_sign_in.dart';
 import '../../../core/services/firestore_service.dart';
 
 class AuthService {
-  final FirebaseAuth _auth = FirebaseAuth.instance;
-  final FirestoreService _firestoreService = FirestoreService();
+  // Resolved on first use, so screens holding an AuthService (or a test
+  // subclass) can be built without Firebase.
+  FirebaseAuth get _auth => FirebaseAuth.instance;
+  late final FirestoreService _firestoreService = FirestoreService();
 
-  final GoogleSignIn _googleSignIn = GoogleSignIn.instance;
+  GoogleSignIn get _googleSignIn => GoogleSignIn.instance;
   bool _isInitialized = false;
 
   /// Web client ID used as [serverClientId] so Google returns an ID token

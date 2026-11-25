@@ -8,16 +8,20 @@ import 'package:intl/intl.dart';
 import '../../../../core/constants/statuses.dart';
 import '../../../../core/utils/streams.dart';
 import '../../../../core/widgets/pill_switcher.dart';
+import '../../../donor/domain/donor_status_card.dart';
+import '../../../donor/presentation/widgets/donor_status_card.dart';
 import '../../../history/domain/history_entries.dart';
 
 const _softRed = Color(0xFFFDECEC);
 const _red = Color(0xFFC62828);
 const _pillGray = Color(0xFFF1F1F1);
 
-/// Donation records plus the totals shown above them.
+/// Donation records plus the totals and Donor Status Card shown above them.
+/// [status] is null for users who never applied as a donor.
 typedef DonationHistory = ({
   List<DonationHistoryEntry> entries,
   DonationSummary summary,
+  DonorStatusCardData? status,
 });
 
 /// History tab of the dashboard: the signed-in user's past blood requests
@@ -74,6 +78,13 @@ class _HistoryTabViewState extends State<HistoryTabView> {
       return (
         entries: entries,
         summary: DonationSummary.from(entries, donor: donorData),
+        status: donorData == null
+            ? null
+            : DonorStatusCardData.from(
+                donor: donorData,
+                offers: offerSnap.docs.map((d) => d.data()),
+                entries: entries,
+              ),
       );
     });
   }
@@ -264,6 +275,7 @@ class _DonationHistory extends StatelessWidget {
       builder: (context, snapshot) {
         final Widget list;
         Widget? summary;
+        Widget? statusCard;
         if (snapshot.hasError) {
           debugPrint('Donation history failed: ${snapshot.error}');
           list = const _Message(
@@ -273,7 +285,15 @@ class _DonationHistory extends StatelessWidget {
           list = const _Loading();
         } else {
           final data = snapshot.data!;
-          summary = DonationSummaryBar(summary: data.summary, today: today);
+          summary = DonationSummaryBar(
+            summary: data.summary,
+            today: today,
+            // The Donor Status Card already shows the next eligible date.
+            showNextEligible: data.status == null,
+          );
+          if (data.status != null) {
+            statusCard = DonorStatusCard(data: data.status!);
+          }
           list = data.entries.isEmpty
               ? const _EmptyState(
                   icon: Icons.volunteer_activism_outlined,
@@ -301,6 +321,7 @@ class _DonationHistory extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (statusCard != null) ...[statusCard, const SizedBox(height: 16)],
             if (summary != null) ...[summary, const SizedBox(height: 20)],
             const _SectionTitle('Donation History'),
             list,
@@ -347,10 +368,18 @@ void _showDonationDetails(BuildContext context, DonationHistoryEntry e) {
 
 /// Total completed donations and the next eligible donation date.
 class DonationSummaryBar extends StatelessWidget {
-  const DonationSummaryBar({super.key, required this.summary, this.today});
+  const DonationSummaryBar({
+    super.key,
+    required this.summary,
+    this.today,
+    this.showNextEligible = true,
+  });
 
   final DonationSummary summary;
   final DateTime? today;
+
+  /// False when the Donor Status Card above already shows the date.
+  final bool showNextEligible;
 
   @override
   Widget build(BuildContext context) {
@@ -372,16 +401,21 @@ class DonationSummaryBar extends StatelessWidget {
                 valueColor: _red,
               ),
             ),
-            const VerticalDivider(width: 24, color: Color(0xFFEDEDED)),
-            Expanded(
-              child: _Stat(
-                label: 'Next Eligible Donation Date',
-                value: eligible
-                    ? 'Eligible to donate now'
-                    : _formatDate(summary.nextEligible),
-                valueColor: eligible ? Colors.green.shade700 : Colors.black87,
+            if (showNextEligible) ...[
+              const VerticalDivider(width: 24, color: Color(0xFFEDEDED)),
+              Expanded(
+                child: _Stat(
+                  label: 'Next Eligible Donation Date',
+                  // PRC's recorded date only; never estimated.
+                  value: summary.nextEligible == null
+                      ? 'Not recorded by PRC yet'
+                      : eligible
+                      ? 'Eligible to donate now'
+                      : _formatDate(summary.nextEligible),
+                  valueColor: eligible ? Colors.green.shade700 : Colors.black87,
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),

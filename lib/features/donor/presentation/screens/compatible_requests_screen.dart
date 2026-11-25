@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../../blood_request/domain/request_summary.dart';
 import '../../../blood_request/presentation/screens/blood_request_detail_screen.dart';
 import '../../../blood_request/presentation/widgets/request_progress_widgets.dart';
+import '../../../referral/presentation/refer_friend_screen.dart';
 import '../../data/repositories/donor_repository_impl.dart';
 import '../donor_offer_state.dart';
 
@@ -492,6 +493,8 @@ class _ViewOnlyRow extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       border: Border.all(color: Colors.black12),
     ),
+    // Limited information only (reference, blood type, units, urgency; no
+    // hospital) and Refer a Friend instead of an offer (Chapter 3, Sprint 7).
     child: Row(
       children: [
         _Drop(color: Colors.grey.shade600, background: Colors.grey.shade200),
@@ -501,6 +504,20 @@ class _ViewOnlyRow extends StatelessWidget {
           Icons.lock_outline,
           color: Colors.grey.shade500,
           semanticLabel: 'View only',
+        ),
+        const SizedBox(width: 4),
+        TextButton.icon(
+          key: Key('refer-${request.id}'),
+          onPressed: () => Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const ReferFriendScreen())),
+          style: TextButton.styleFrom(
+            foregroundColor: requestRed,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            visualDensity: VisualDensity.compact,
+          ),
+          icon: const Icon(Icons.group_add_outlined, size: 18),
+          label: const Text('Refer', style: TextStyle(fontSize: 12)),
         ),
       ],
     ),
@@ -600,7 +617,9 @@ class _ViewOnlyInfo extends StatelessWidget {
               Text(
                 'Requests marked with a lock need a different blood type. '
                 'Following PRC matching rules, you can only respond to '
-                'requests that match your blood type.',
+                'requests that match your blood type. Their hospital and '
+                'other details are hidden, but you can tap Refer to invite '
+                'a friend to Blood-Connect.',
                 style: TextStyle(fontSize: 13),
               ),
             ],
