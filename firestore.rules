@@ -159,6 +159,16 @@ service cloud.firestore {
         'lastDonationDate',
         'nextEligibleDonationDate',
         'donationIntervalMonths',
+        // Donation interval (admin portal): source of the applied interval,
+        // PRC's donor-specific override, and explicit recalculations.
+        'donationIntervalSource',
+        'donationIntervalOverrideMonths',
+        'donationIntervalOverrideReason',
+        'donationIntervalOverrideBy',
+        'donationIntervalOverrideAt',
+        'nextEligibleRecalculatedAt',
+        'nextEligibleRecalculatedBy',
+        'nextEligibleRecalculatedFrom',
 
         'donationAvailabilityStatus',
         'availabilityReview',
@@ -186,6 +196,62 @@ service cloud.firestore {
         'donorEmail',
         'donorPhotoUrl'
       ];
+    }
+
+    // The only fields a donor may write when creating an offer: what
+    // DonorRepository.submitOffer sends (RequestSummary.offerFields adds
+    // requestBloodType, component, urgency, neededByDate, hospitalName).
+    function offerCreateFields() {
+      return [
+        'requestId',
+        'donorId',
+        'donorBloodType',
+        'requestBloodType',
+        'component',
+        'urgency',
+        'neededByDate',
+        'hospitalName',
+        'status',
+        'createdAt'
+      ];
+    }
+
+    // PRC's record of a donation on an offer (admin portal Mark Donated):
+    // the actual donation date and the interval applied. Written only by
+    // PRC; later interval setting changes never rewrite it.
+    function offerDonationRecordFields() {
+      return [
+        'donatedOn',
+        'donationType',
+        'intervalAppliedMonths',
+        'intervalSource',
+        'nextEligibleDonationDate'
+      ];
+    }
+
+    // settings/donation: PRC's donation intervals by donation type. Only
+    // whole blood is configurable; other types need a PRC-approved interval
+    // and a rules change first. months 1-12 is input validation, not policy.
+    function validIntervalEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['months', 'status', 'confirmationNote', 'updatedAt', 'updatedBy'])
+        && entry.keys().hasOnly(['months', 'status', 'confirmationNote', 'updatedAt', 'updatedBy'])
+        && entry.months is int
+        && entry.months >= 1
+        && entry.months <= 12
+        && entry.status in ['awaiting_prc_confirmation', 'prc_confirmed']
+        && entry.confirmationNote is string
+        && entry.confirmationNote.size() <= 500
+        && (entry.status != 'prc_confirmed' || entry.confirmationNote.size() > 0)
+        && entry.updatedAt == request.time
+        && entry.updatedBy == request.auth.uid;
+    }
+
+    function validDonationSettings(data) {
+      return data.keys().hasOnly(['intervals'])
+        && data.intervals is map
+        && data.intervals.keys().hasOnly(['whole_blood'])
+        && validIntervalEntry(data.intervals.whole_blood);
     }
 
     // A newly submitted donor application: always pending, never
@@ -230,6 +296,14 @@ service cloud.firestore {
           'lastDonationDate',
           'nextEligibleDonationDate',
           'donationIntervalMonths',
+          'donationIntervalSource',
+          'donationIntervalOverrideMonths',
+          'donationIntervalOverrideReason',
+          'donationIntervalOverrideBy',
+          'donationIntervalOverrideAt',
+          'nextEligibleRecalculatedAt',
+          'nextEligibleRecalculatedBy',
+          'nextEligibleRecalculatedFrom',
 
           'donationAvailabilityStatus',
           'availabilityReview',
@@ -280,7 +354,8 @@ service cloud.firestore {
           'activatedBy',
           'donationAvailabilityStatus',
           'availabilityReview',
-          'nextEligibleDonationDate'
+          'nextEligibleDonationDate',
+          'donationIntervalSource'
         ]);
 
       // Administrators may manage user records.
@@ -314,7 +389,11 @@ service cloud.firestore {
             'availabilityReview',
             'lastDonationDate',
             'nextEligibleDonationDate',
-            'donationIntervalMonths'
+            'donationIntervalMonths',
+            'donationIntervalSource',
+            'nextEligibleRecalculatedAt',
+            'nextEligibleRecalculatedBy',
+            'nextEligibleRecalculatedFrom'
           ])
         // Date of Birth is entered once (Sign Up, or the one-time fallback
         // for older accounts). The owner may set it only while it is
@@ -560,14 +639,24 @@ service cloud.firestore {
         // Only an approved, available donor may offer, and only on a
         // request PRC has opened to donors.
         allow create: if isEligibleDonor()
+          // Exactly the fields the app writes (DonorRepository.submitOffer):
+          // the requester can read offers, so nothing else may be added
+          // (no free-form messages, no PRC decision fields).
+          && request.resource.data.keys().hasOnly(offerCreateFields())
+          && request.resource.data.get('createdAt', null) == request.time
           && request.resource.data.get('donorId', '') == request.auth.uid
           && request.resource.data.get('status', 'pending') == 'pending'
           && request.resource.data.get('requestId', requestId) == requestId
+          // The donor's blood type on the offer is the one PRC recorded.
+          && request.resource.data.get('donorBloodType', '') == get(
+            /databases/$(database)/documents/donors/$(request.auth.uid)
+          ).data.get('bloodType', '-')
           // PRC assigns the anonymised DNR code when it confirms the offer.
           // The requester can read this offer, so it must not identify the
           // donor: PRC reads name and contact from donors/{donorId}.
           && !request.resource.data.keys().hasAny(offerIdentityFields())
           && !request.resource.data.keys().hasAny(['donorCode'])
+          && !request.resource.data.keys().hasAny(offerDonationRecordFields())
           && get(
             /databases/$(database)/documents/blood_requests/$(requestId)
           ).data.get('status', '') in ['active', 'approved']
@@ -582,8 +671,9 @@ service cloud.firestore {
             /databases/$(database)/documents/donors/$(request.auth.uid)
           ).data.get('bloodType', '-');
 
-        // PRC confirms, rejects or completes offers. The donor may edit
-        // ordinary fields, or withdraw an offer that is still active.
+        // PRC confirms, rejects or completes offers. The donor may only
+        // withdraw an offer that is still active (DonorRepository.withdrawOffer):
+        // every other offer field is PRC's record, and the requester reads it.
         allow update: if isAdmin() || (
           isAuthenticated()
           && resource.data.get('donorId', '') == request.auth.uid
@@ -593,30 +683,14 @@ service cloud.firestore {
             .diff(resource.data)
             .affectedKeys()
             .hasOnly(['status', 'withdrawnAt', 'updatedAt'])
-        ) || (
-          isAuthenticated()
-          && resource.data.get('donorId', '') == request.auth.uid
-          && request.resource.data.get(
-            'donorId', ''
-          ) == resource.data.get('donorId', '')
-          && request.resource.data.get(
-            'requestId', ''
-          ) == resource.data.get('requestId', '')
-          && !request.resource.data
-            .diff(resource.data)
-            .affectedKeys()
-            .hasAny(['status', 'donorCode', 'donorBloodType'])
-          // Never add the donor's identity: the requester can read offers.
-          && !request.resource.data
-            .diff(resource.data)
-            .affectedKeys()
-            .hasAny(offerIdentityFields())
+          // Server time only, so a withdrawal cannot be backdated.
+          && request.resource.data.get('withdrawnAt', null) == request.time
+          && request.resource.data.get('updatedAt', null) == request.time
         );
 
-        allow delete: if isAdmin() || (
-          isAuthenticated()
-          && resource.data.get('donorId', '') == request.auth.uid
-        );
+        // Offers are history (confirmations, donations): only PRC deletes
+        // them. Donors withdraw instead; account deletion uses the backend.
+        allow delete: if isAdmin();
       }
     }
 
@@ -887,6 +961,21 @@ service cloud.firestore {
 
     match /counters/{counterId} {
       allow read, write: if isAdmin();
+    }
+
+    // ============================================================
+    // 14. SETTINGS (PRC-controlled values, admin portal only)
+    // ============================================================
+    // settings/donation {intervals: {whole_blood: {months, status,
+    // confirmationNote, updatedAt, updatedBy}}}. The mobile app and backend
+    // do not read it: they use each donor's recorded next eligible date.
+
+    match /settings/{settingId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin()
+        && settingId == 'donation'
+        && validDonationSettings(request.resource.data);
+      allow delete: if false;
     }
 
   }
