@@ -109,8 +109,16 @@ abstract final class OfferStatus {
     return s == approved || s == legacyAccepted || s == donated;
   }
 
+  /// offers/{id}.rejectionReason when PRC closed the offer because PRC
+  /// approved the requester's cancellation (X2).
+  static const closedByCancellation = 'request_cancelled';
+
+  static bool isClosedByCancellation(String? status, String? rejectionReason) =>
+      status?.trim().toLowerCase() == rejected &&
+      rejectionReason?.trim().toLowerCase() == closedByCancellation;
+
   /// Short label for status chips.
-  static String label(String? status) {
+  static String label(String? status, {String? rejectionReason}) {
     switch (status?.trim().toLowerCase()) {
       case pending:
         return 'Waiting for PRC';
@@ -118,7 +126,9 @@ abstract final class OfferStatus {
       case legacyAccepted:
         return 'Confirmed by PRC';
       case rejected:
-        return 'Not selected';
+        return isClosedByCancellation(status, rejectionReason)
+            ? 'Request cancelled'
+            : 'Not selected';
       case withdrawn:
         return 'Withdrawn';
       case donated:

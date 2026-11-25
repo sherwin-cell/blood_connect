@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/constants/statuses.dart';
 import '../../history/domain/history_entries.dart';
+import 'request_cancellation.dart';
 
 /// How a step of the Request Progress timeline is drawn.
 enum ProgressStepState { done, active, upcoming, stopped }
@@ -99,11 +100,24 @@ class RequestProgress {
   bool get canCancel => RequestStatus.canBeCancelled(status);
   bool get isRejected => status == RequestStatus.rejected;
 
+  /// Cancellation (X2): why PRC must review it (empty = direct), the
+  /// request waiting for PRC, and PRC's latest decline.
+  List<CancellationReviewReason> get cancellationReviewReasons =>
+      RequestCancellation.reviewReasons(data);
+  CancellationRequest? get pendingCancellation =>
+      RequestCancellation.pending(data);
+  CancellationRequest? get declinedCancellation =>
+      RequestCancellation.declined(data);
+  bool get cancellationApprovedByPrc => RequestCancellation.approvedByPrc(data);
+
   /// Donor offers exist only once PRC opened the request to donors.
   bool get hasOffersStage =>
       status != RequestStatus.pending && status != RequestStatus.rejected;
 
-  String get chipLabel => switch (status) {
+  String get chipLabel =>
+      pendingCancellation != null ? 'Cancellation Requested' : _statusChipLabel;
+
+  String get _statusChipLabel => switch (status) {
     RequestStatus.pending => 'Under Review',
     RequestStatus.approved || RequestStatus.active => 'Finding Donors',
     RequestStatus.matched => 'Donor Matched',
@@ -114,7 +128,10 @@ class RequestProgress {
     _ => RequestStatus.label(status),
   };
 
-  ProgressTone get tone => switch (status) {
+  ProgressTone get tone =>
+      pendingCancellation != null ? ProgressTone.amber : _statusTone;
+
+  ProgressTone get _statusTone => switch (status) {
     RequestStatus.pending => ProgressTone.amber,
     RequestStatus.approved || RequestStatus.active => ProgressTone.blue,
     RequestStatus.matched || RequestStatus.fulfilled => ProgressTone.green,
@@ -122,7 +139,11 @@ class RequestProgress {
     _ => ProgressTone.grey,
   };
 
-  String get calloutTitle => switch (status) {
+  String get calloutTitle => pendingCancellation != null
+      ? 'Cancellation Requested'
+      : _statusCalloutTitle;
+
+  String get _statusCalloutTitle => switch (status) {
     RequestStatus.pending => 'Checking Blood Availability',
     RequestStatus.approved || RequestStatus.active => 'Looking for Donors',
     RequestStatus.matched => 'Donor Confirmed',
@@ -133,7 +154,20 @@ class RequestProgress {
     _ => RequestStatus.label(status),
   };
 
-  String get calloutMessage => switch (status) {
+  String get calloutMessage {
+    if (pendingCancellation != null) {
+      return '$prc is reviewing your cancellation request. Your request '
+          'stays open until PRC decides, and you will be notified.';
+    }
+    if (cancellationApprovedByPrc) {
+      return cancellationReason == null
+          ? '$prc approved your cancellation request.'
+          : '$prc approved your cancellation request: $cancellationReason';
+    }
+    return _statusCalloutMessage;
+  }
+
+  String get _statusCalloutMessage => switch (status) {
     RequestStatus.pending =>
       '$prc is reviewing your request and checking the blood bank for '
           'available units. You will be notified of the result.',

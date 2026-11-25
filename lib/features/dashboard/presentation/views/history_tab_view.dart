@@ -311,7 +311,7 @@ class _DonationHistory extends StatelessWidget {
                         summary: entry.summary,
                         place: entry.facility,
                         date: entry.date,
-                        badge: _donationBadge(entry.status),
+                        badge: _donationBadge(entry),
                         onTap: () => _showDonationDetails(context, entry),
                       ),
                   ],
@@ -336,12 +336,15 @@ class _DonationHistory extends StatelessWidget {
   }
 }
 
-_Badge _donationBadge(String status) {
-  switch (status) {
+_Badge _donationBadge(DonationHistoryEntry entry) {
+  switch (entry.status) {
     case OfferStatus.donated:
       return const _Badge('Completed', _BadgeTone.green, check: true);
     case OfferStatus.rejected:
-      return const _Badge('Declined', _BadgeTone.red);
+      // PRC approved the requester's cancellation (X2): not a decline.
+      return entry.closedByCancellation
+          ? const _Badge('Request cancelled', _BadgeTone.neutral)
+          : const _Badge('Declined', _BadgeTone.red);
     default:
       return const _Badge('Withdrawn', _BadgeTone.neutral);
   }
@@ -352,7 +355,7 @@ void _showDonationDetails(BuildContext context, DonationHistoryEntry e) {
     context,
     title: 'Donation Details',
     reference: e.reference,
-    badge: _donationBadge(e.status),
+    badge: _donationBadge(e),
     rows: [
       ('Blood type', e.bloodType),
       ('Donation type', '${e.donationType} (${unitsLabel(e.units)})'),

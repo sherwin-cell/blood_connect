@@ -167,6 +167,7 @@ class DonationHistoryEntry {
     this.date,
     this.requestId,
     this.notes,
+    this.rejectionReason,
   });
 
   /// Offer statuses that belong in History.
@@ -189,7 +190,14 @@ class DonationHistoryEntry {
   final String? requestId;
   final String? notes;
 
+  /// Why PRC closed a rejected offer (e.g. "request_cancelled").
+  final String? rejectionReason;
+
   bool get isCompleted => status == OfferStatus.donated;
+
+  /// PRC closed the offer because it approved the requester's cancellation.
+  bool get closedByCancellation =>
+      OfferStatus.isClosedByCancellation(status, rejectionReason);
 
   String get reference => historyReference('DON', id, date);
 
@@ -224,6 +232,7 @@ class DonationHistoryEntry {
       facility: _text(data['hospitalName']) ?? prcFacility,
       date: date,
       requestId: _text(data['requestId']),
+      rejectionReason: _text(data['rejectionReason']),
     );
   }
 

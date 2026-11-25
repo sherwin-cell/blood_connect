@@ -26,6 +26,7 @@ class MyRequestDetailsScreen extends StatefulWidget {
     this.request,
     this.offers,
     this.cancel,
+    this.requestCancellation,
     this.onBackToActivity,
   });
 
@@ -36,6 +37,7 @@ class MyRequestDetailsScreen extends StatefulWidget {
   final Stream<Map<String, dynamic>?>? request;
   final Stream<List<Map<String, dynamic>>>? offers;
   final Future<void> Function(String reason)? cancel;
+  final Future<void> Function(String reason)? requestCancellation;
 
   /// Test hook for the Request Cancelled screen's Back to Activity button.
   final void Function(BuildContext context)? onBackToActivity;
@@ -73,13 +75,27 @@ class _MyRequestDetailsScreenState extends State<MyRequestDetailsScreen> {
     );
   }
 
-  /// Cancel Request screen, then Request Cancelled (which replaces it).
+  Future<void> _requestCancellation(String reason) {
+    final hook = widget.requestCancellation;
+    if (hook != null) return hook(reason);
+    return _repository.requestCancellation(
+      requestId: widget.requestId,
+      userId: widget.userId,
+      reason: reason,
+    );
+  }
+
+  /// Cancel Request screen, then Request Cancelled / Cancellation Request
+  /// Sent (which replaces it). When PRC has committed blood, the requester
+  /// asks PRC instead of cancelling directly (X2).
   void _openCancel(RequestProgress progress) {
+    final reasons = progress.cancellationReviewReasons;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => CancelBloodRequestScreen(
           reference: progress.reference,
-          cancel: _cancel,
+          cancel: reasons.isEmpty ? _cancel : _requestCancellation,
+          reviewReasons: reasons,
           onBackToActivity: widget.onBackToActivity,
         ),
       ),
@@ -205,30 +221,7 @@ class _MyRequestDetailsScreenState extends State<MyRequestDetailsScreen> {
               ],
               if (p.canCancel) ...[
                 const SizedBox(height: 16),
-                RequestCardShell(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const RequestSectionTitle('Cancel Request'),
-                      const Text(
-                        'No longer need blood? Cancel the request so PRC and '
-                        'donors stop working on it.',
-                        style: TextStyle(fontSize: 13, color: Colors.black54),
-                      ),
-                      const SizedBox(height: 12),
-                      OutlinedButton.icon(
-                        onPressed: () => _openCancel(p),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: requestRed,
-                          side: const BorderSide(color: requestRed),
-                          minimumSize: const Size.fromHeight(46),
-                        ),
-                        icon: const Icon(Icons.cancel_outlined),
-                        label: const Text('Request Cancellation'),
-                      ),
-                    ],
-                  ),
-                ),
+                _CancelCard(progress: p, onOpen: () => _openCancel(p)),
               ],
             ],
           );
@@ -236,6 +229,141 @@ class _MyRequestDetailsScreenState extends State<MyRequestDetailsScreen> {
       ),
     );
   }
+}
+
+/// Cancel Request card (X2): direct cancel, PRC review needed, waiting for
+/// PRC, or PRC's decline with its note (the requester may ask again).
+class _CancelCard extends StatelessWidget {
+  const _CancelCard({required this.progress, required this.onOpen});
+
+  final RequestProgress progress;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final pending = progress.pendingCancellation;
+    final declined = progress.declinedCancellation;
+    final reasons = progress.cancellationReviewReasons;
+
+    if (pending != null) {
+      return RequestCardShell(
+        key: const Key('cancellation-pending'),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const RequestSectionTitle('Cancellation Requested'),
+            const Text(
+              'PRC is reviewing your cancellation request. Your request stays '
+              'open until PRC decides, and you will be notified.',
+              style: TextStyle(fontSize: 13, color: Colors.black54),
+            ),
+            const SizedBox(height: 10),
+            _ReasonBox(label: 'Your reason', text: pending.reason),
+            if (pending.requestedAt != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Sent ${formatRequestDate(pending.requestedAt)}',
+                style: const TextStyle(fontSize: 12, color: Colors.black45),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    return RequestCardShell(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const RequestSectionTitle('Cancel Request'),
+          if (declined != null) ...[
+            Container(
+              key: const Key('cancellation-declined'),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF5F5F5),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'PRC kept your request open',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                  ),
+                  if (declined.decisionNote != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      declined.decisionNote!,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (reasons.isEmpty)
+            const Text(
+              'No longer need blood? Cancel the request so PRC and donors '
+              'stop working on it.',
+              style: TextStyle(fontSize: 13, color: Colors.black54),
+            )
+          else
+            CancellationReviewNotice(reasons: reasons),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            key: const Key('open-cancel'),
+            onPressed: onOpen,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: requestRed,
+              side: const BorderSide(color: requestRed),
+              minimumSize: const Size.fromHeight(46),
+            ),
+            icon: const Icon(Icons.cancel_outlined),
+            label: Text(
+              declined != null
+                  ? 'Ask PRC Again'
+                  : reasons.isEmpty
+                  ? 'Cancel Request'
+                  : 'Request Cancellation',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReasonBox extends StatelessWidget {
+  const _ReasonBox({required this.label, required this.text});
+
+  final String label;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: requestSoftRed,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+            color: requestRed,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(text, style: const TextStyle(fontSize: 13)),
+      ],
+    ),
+  );
 }
 
 class _Header extends StatelessWidget {

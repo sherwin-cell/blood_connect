@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/services/notification_router.dart';
+import '../../domain/request_cancellation.dart';
 import '../widgets/request_progress_widgets.dart';
 
 /// Reasons offered on the Cancel Request screen.
@@ -48,6 +49,7 @@ class CancelBloodRequestScreen extends StatefulWidget {
     super.key,
     required this.reference,
     required this.cancel,
+    this.reviewReasons = const [],
     this.onBackToActivity,
     this.now,
   });
@@ -55,8 +57,15 @@ class CancelBloodRequestScreen extends StatefulWidget {
   /// BR-... reference shown on the confirmation screen.
   final String reference;
 
-  /// Runs the Firestore cancellation with the composed reason.
+  /// Runs the Firestore cancellation (or, when [reviewReasons] is not
+  /// empty, sends the cancellation request) with the composed reason.
   final Future<void> Function(String reason) cancel;
+
+  /// Why PRC must review this cancellation (X2). Empty: the request is
+  /// cancelled directly.
+  final List<CancellationReviewReason> reviewReasons;
+
+  bool get needsReview => reviewReasons.isNotEmpty;
 
   /// Test hook; defaults to [backToActivity].
   final void Function(BuildContext context)? onBackToActivity;
@@ -121,6 +130,7 @@ class _CancelBloodRequestScreenState extends State<CancelBloodRequestScreen> {
           reason: reason == CancellationReasons.other ? 'Other' : reason,
           details: details.isEmpty ? null : details,
           cancelledOn: (widget.now ?? DateTime.now)(),
+          pendingReview: widget.needsReview,
           onBackToActivity: widget.onBackToActivity,
         ),
       ),
@@ -172,10 +182,12 @@ class _CancelBloodRequestScreenState extends State<CancelBloodRequestScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          const Text(
-            'Cancel Blood Request',
+          Text(
+            widget.needsReview
+                ? 'Request Cancellation'
+                : 'Cancel Blood Request',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 6),
           const Text(
@@ -183,6 +195,10 @@ class _CancelBloodRequestScreenState extends State<CancelBloodRequestScreen> {
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 14, color: Colors.black54),
           ),
+          if (widget.needsReview) ...[
+            const SizedBox(height: 16),
+            CancellationReviewNotice(reasons: widget.reviewReasons),
+          ],
           const SizedBox(height: 20),
           RequestCardShell(
             padding: const EdgeInsets.fromLTRB(8, 14, 8, 8),
@@ -293,9 +309,11 @@ class _CancelBloodRequestScreenState extends State<CancelBloodRequestScreen> {
                         color: Colors.white,
                       ),
                     )
-                  : const Text(
-                      'Submit Cancellation',
-                      style: TextStyle(
+                  : Text(
+                      widget.needsReview
+                          ? 'Send Cancellation Request'
+                          : 'Submit Cancellation',
+                      style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
                       ),
@@ -308,7 +326,59 @@ class _CancelBloodRequestScreenState extends State<CancelBloodRequestScreen> {
   }
 }
 
-/// Screen 2: confirmation after a successful cancellation.
+/// Why PRC must review the cancellation, shown before the requester sends
+/// it (Cancel Request screen) and on Request Details.
+class CancellationReviewNotice extends StatelessWidget {
+  const CancellationReviewNotice({super.key, required this.reasons});
+
+  final List<CancellationReviewReason> reasons;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('cancellation-review-notice'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF8E1),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFFFE082)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.info_outline, color: Color(0xFFB26A00)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'PRC must review this cancellation',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+                const SizedBox(height: 4),
+                for (final reason in reasons)
+                  Text(
+                    '• ${reason.label}',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                const SizedBox(height: 4),
+                const Text(
+                  "Your request stays open until PRC decides. You will be "
+                  "notified of PRC's decision.",
+                  style: TextStyle(fontSize: 13, color: Colors.black54),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Screen 2: confirmation after a successful cancellation, or after the
+/// cancellation request was sent to PRC ([pendingReview]).
 class RequestCancelledScreen extends StatelessWidget {
   const RequestCancelledScreen({
     super.key,
@@ -316,6 +386,7 @@ class RequestCancelledScreen extends StatelessWidget {
     required this.reason,
     required this.cancelledOn,
     this.details,
+    this.pendingReview = false,
     this.onBackToActivity,
   });
 
@@ -323,6 +394,7 @@ class RequestCancelledScreen extends StatelessWidget {
   final String reason;
   final String? details;
   final DateTime cancelledOn;
+  final bool pendingReview;
   final void Function(BuildContext context)? onBackToActivity;
 
   void _back(BuildContext context) =>
@@ -345,20 +417,26 @@ class RequestCancelledScreen extends StatelessWidget {
                 child: Container(
                   width: 96,
                   height: 96,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFE8F5E9),
+                  decoration: BoxDecoration(
+                    color: pendingReview
+                        ? const Color(0xFFFFF3E0)
+                        : const Color(0xFFE8F5E9),
                     shape: BoxShape.circle,
                   ),
                   child: Center(
                     child: Container(
                       width: 64,
                       height: 64,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF2E7D32),
+                      decoration: BoxDecoration(
+                        color: pendingReview
+                            ? const Color(0xFFB26A00)
+                            : const Color(0xFF2E7D32),
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(
-                        Icons.check_rounded,
+                      child: Icon(
+                        pendingReview
+                            ? Icons.hourglass_top_rounded
+                            : Icons.check_rounded,
                         size: 40,
                         color: Colors.white,
                       ),
@@ -367,16 +445,25 @@ class RequestCancelledScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 20),
-              const Text(
-                'Request Cancelled',
+              Text(
+                pendingReview
+                    ? 'Cancellation Request Sent'
+                    : 'Request Cancelled',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                style: const TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
               const SizedBox(height: 6),
-              const Text(
-                'Your blood request has been successfully cancelled.',
+              Text(
+                pendingReview
+                    ? 'PRC will review your cancellation request. Your blood '
+                          'request stays open until PRC decides, and you will '
+                          'be notified.'
+                    : 'Your blood request has been successfully cancelled.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 14, color: Colors.black54),
+                style: const TextStyle(fontSize: 14, color: Colors.black54),
               ),
               const SizedBox(height: 24),
               Container(
@@ -424,7 +511,7 @@ class RequestCancelledScreen extends StatelessWidget {
                     _SummaryRow('Request ID', Text(reference, style: _value)),
                     const Divider(height: 20),
                     _SummaryRow(
-                      'Cancelled On',
+                      pendingReview ? 'Requested On' : 'Cancelled On',
                       Text(
                         DateFormat('MMM d, yyyy, h:mm a').format(cancelledOn),
                         style: _value,
@@ -442,9 +529,9 @@ class RequestCancelledScreen extends StatelessWidget {
                           color: const Color(0xFFF1F1F1),
                           borderRadius: BorderRadius.circular(999),
                         ),
-                        child: const Text(
-                          'Cancelled',
-                          style: TextStyle(
+                        child: Text(
+                          pendingReview ? 'Waiting for PRC' : 'Cancelled',
+                          style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
                             color: Colors.black54,

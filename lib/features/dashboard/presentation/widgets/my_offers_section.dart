@@ -130,7 +130,10 @@ class _MyOffersSectionState extends State<MyOffersSection> {
           children: [
             if (details.isNotEmpty) Text(details),
             const SizedBox(height: 4),
-            OfferStatusChip(status: status),
+            OfferStatusChip(
+              status: status,
+              rejectionReason: data['rejectionReason'] as String?,
+            ),
           ],
         ),
         trailing: Column(
@@ -151,9 +154,17 @@ class _MyOffersSectionState extends State<MyOffersSection> {
 
 /// Colored label for an offer status in the donor's offer list.
 class OfferStatusChip extends StatelessWidget {
-  const OfferStatusChip({super.key, required this.status});
+  const OfferStatusChip({
+    super.key,
+    required this.status,
+    this.rejectionReason,
+  });
 
   final String? status;
+
+  /// "request_cancelled": PRC closed the offer because the request was
+  /// cancelled (X2), shown as "Request cancelled" instead of "Not selected".
+  final String? rejectionReason;
 
   @override
   Widget build(BuildContext context) {
@@ -171,7 +182,7 @@ class OfferStatusChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
       ),
       child: Text(
-        OfferStatus.label(status),
+        OfferStatus.label(status, rejectionReason: rejectionReason),
         style: TextStyle(
           color: color.shade800,
           fontWeight: FontWeight.w600,
