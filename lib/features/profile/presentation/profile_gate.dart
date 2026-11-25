@@ -19,6 +19,12 @@ class ProfileGate extends StatelessWidget {
     FirestoreService? firestoreService,
   }) : _firestoreService = firestoreService ?? FirestoreService();
 
+  /// True once the basic profile is filled in. A new account's stub
+  /// (email/password or Google) has neither, so it goes to Complete Profile.
+  static bool isProfileComplete(UserProfile? profile) =>
+      profile != null &&
+      (profile.profileCompleted || profile.phoneNumber.trim().isNotEmpty);
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<UserProfile?>(
@@ -34,14 +40,8 @@ class ProfileGate extends StatelessWidget {
           );
         }
 
-        final profile = profileSnapshot.data;
-
         // Missing or incomplete profile → Complete Profile Screen
-        final isProfileComplete =
-            profile != null &&
-            (profile.profileCompleted || profile.phoneNumber.trim().isNotEmpty);
-
-        if (!isProfileComplete) {
+        if (!isProfileComplete(profileSnapshot.data)) {
           return const CompleteProfileScreen(
             key: ValueKey('CompleteProfileScreen_Fresh'),
           );
