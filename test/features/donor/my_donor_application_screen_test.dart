@@ -1,0 +1,87 @@
+import 'package:blood_connect/features/donor/presentation/screens/my_donor_application_screen.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// W10 (Official Workflow §3.1): the submitted Donor Application is shown
+/// read-only. The screen must display what was submitted and offer no way to
+/// edit it.
+void main() {
+  Future<void> pump(WidgetTester tester, Map<String, dynamic>? data) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MyDonorApplicationScreen(
+          userId: 'donor-1',
+          applicationStream: Stream.value(data),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  final submitted = <String, dynamic>{
+    'fullName': 'Juan Dela Cruz',
+    'mobileNo': '09171234567',
+    'bloodType': 'O+',
+    'selfReportedAvailable': true,
+    'applicationStatus': 'pending',
+    'eligibilityAnswers': {'1': true, '2': false},
+    'frontIdImageUrl': 'private/id-front',
+  };
+
+  testWidgets('shows the submitted information and the read-only notice',
+      (tester) async {
+    await pump(tester, submitted);
+
+    expect(find.text('Status: Pending'), findsOneWidget);
+    expect(find.byKey(const Key('donor-application-read-only-notice')),
+        findsOneWidget);
+    expect(find.text(donorApplicationReadOnlyNotice), findsOneWidget);
+    expect(find.text('Juan Dela Cruz'), findsOneWidget);
+
+    final list = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(find.text('O+'), 200, scrollable: list);
+    expect(find.text('O+'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Attached from Account Verification'),
+      200,
+      scrollable: list,
+    );
+    expect(find.text('Attached from Account Verification'), findsOneWidget);
+  });
+
+  testWidgets('shows screening answers, including unanswered ones',
+      (tester) async {
+    await pump(tester, submitted);
+
+    await tester.scrollUntilVisible(
+      find.textContaining('11. [For Females]'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Not answered'), findsWidgets);
+  });
+
+  testWidgets('offers no editing controls', (tester) async {
+    await pump(tester, submitted);
+
+    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(TextFormField), findsNothing);
+    expect(find.byType(Checkbox), findsNothing);
+    expect(find.byType(ElevatedButton), findsNothing);
+    expect(find.textContaining('Edit'), findsNothing);
+  });
+
+  testWidgets('handles a user with no application', (tester) async {
+    await pump(tester, null);
+
+    expect(find.text('You have not applied as a donor yet.'), findsOneWidget);
+  });
+
+  test('review-screen warning uses the Official Workflow wording', () {
+    expect(
+      donorApplicationReadOnlyWarning,
+      'Please review your information carefully. You cannot make changes '
+      'after submitting your application.',
+    );
+  });
+}

@@ -841,22 +841,14 @@ service cloud.firestore {
 
       // PRC administrators can manage donor records.
       //
-      // Ordinary donors may update only fields outside
-      // the administrative protection list.
+      // A submitted application is read-only to the applicant (Official
+      // Workflow §3.1, §9): the donor may view it but cannot edit any field.
+      // Corrections follow PRC's instructions and are made by PRC.
       //
       // A rejected applicant may submit a NEW application only when
       // PRC set reapplicationAllowed = true. The new application must be
       // pending, carry a new applicationId, and contain no review fields.
       allow update: if isAdmin() || (
-        isOwner(donorId)
-        && request.resource.data.get(
-          'userId', donorId
-        ) == resource.data.get('userId', donorId)
-        && !request.resource.data
-          .diff(resource.data)
-          .affectedKeys()
-          .hasAny(donorAdminFields())
-      ) || (
         validNewDonorApplication(donorId)
         && resource.data.get('applicationStatus',
              resource.data.get('donorStatus', '')) == 'rejected'

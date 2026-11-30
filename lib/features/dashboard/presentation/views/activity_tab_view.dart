@@ -10,6 +10,7 @@ import '../../../blood_request/domain/request_progress.dart';
 import '../../../blood_request/presentation/screens/my_request_details_screen.dart';
 import '../../../blood_request/presentation/widgets/request_progress_widgets.dart';
 import '../../../donor/presentation/screens/apply_donor_welcomescreen.dart';
+import '../../../donor/presentation/screens/my_donor_application_screen.dart';
 import '../../../requests/presentation/request_rejection_screen.dart';
 import '../../../verification/presentation/verification_gate.dart';
 import '../widgets/my_offers_section.dart';
@@ -447,7 +448,7 @@ class _DonorApplicationTile extends StatelessWidget {
         subtitle: Text(
           status == DonorStatus.rejected && (rejectionReason ?? '').isNotEmpty
               ? 'Rejected — tap to view reason'
-              : 'Status: $status',
+              : 'Status: $status · tap to view your application',
         ),
         trailing: Text(
           status,
@@ -478,7 +479,14 @@ class _DonorApplicationTile extends StatelessWidget {
                   ),
                 );
               }
-            : null,
+            // Read-only view of the submitted application (§3.1).
+            : () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => MyDonorApplicationScreen(userId: userId),
+                  ),
+                );
+              },
       ),
     );
   }

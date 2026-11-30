@@ -169,10 +169,35 @@ async function main() {
 
     console.log("\n--- DONOR SECURITY TESTS ---\n");
 
+    // W10: a submitted application is read-only to the applicant (§3.1).
     await test(
-      "Donor can update ordinary profile information",
+      "Donor cannot edit a submitted application (name)",
       () => updateDoc(donorRef, {
         fullName: "Updated Test Donor",
+      }),
+      false
+    );
+
+    await test(
+      "Donor cannot edit a submitted application (screening answers)",
+      () => updateDoc(donorRef, {
+        eligibilityAnswers: { 1: true },
+      }),
+      false
+    );
+
+    await test(
+      "Donor cannot add new fields to a submitted application",
+      () => updateDoc(donorRef, {
+        notes: "added after submission",
+      }),
+      false
+    );
+
+    await test(
+      "PRC administrator can correct a submitted application",
+      () => updateDoc(adminDonorRef, {
+        fullName: "Corrected By PRC",
       }),
       true
     );

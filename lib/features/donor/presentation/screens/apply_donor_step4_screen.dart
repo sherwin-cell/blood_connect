@@ -9,6 +9,7 @@ import '../../../verification/domain/entities/request_id_verification_data.dart'
 import '../../../donor/presentation/widgets/step_indicator.dart';
 import '../../../../core/constants/statuses.dart';
 import '../../../help/presentation/help_guides_screen.dart';
+import 'my_donor_application_screen.dart';
 
 class ApplyDonorStep4Screen extends StatefulWidget {
   final Map<String, dynamic> personalData;
@@ -454,6 +455,39 @@ class _ApplyDonorStep4ScreenState extends State<ApplyDonorStep4Screen> {
                                 ),
                               ),
                             ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  // Official Workflow §3.1: wording shown before submission.
+                  Container(
+                    key: const Key('donor-review-read-only-warning'),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.shade50,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.orange.shade200),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.lock_outline,
+                          color: Colors.orange.shade800,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            donorApplicationReadOnlyWarning,
+                            style: TextStyle(
+                              color: Colors.orange.shade900,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              height: 1.3,
+                            ),
                           ),
                         ),
                       ],
