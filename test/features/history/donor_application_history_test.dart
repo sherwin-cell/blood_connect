@@ -80,6 +80,28 @@ void main() {
       expect(entries.single.status, 'active');
     });
 
+    test('PRC-confirmed blood type is kept next to the declared one', () {
+      final entries = DonorApplicationHistoryEntry.combine(
+        uid: 'u1',
+        donor: {
+          'applicationStatus': 'approved',
+          'isDonor': true,
+          'bloodType': 'Unknown',
+          'confirmedBloodType': 'ab-',
+          'appliedForDonorAt': secondApplied,
+        },
+        history: [
+          MapEntry('u1_1764720000000', {
+            ...closed('rejected', firstApplied),
+            'confirmedBloodType': 'O+',
+          }),
+        ],
+      );
+      expect(entries.first.confirmedBloodType, 'AB-');
+      expect(entries.first.declaredBloodType, 'Unknown');
+      expect(entries.last.confirmedBloodType, 'O+');
+    });
+
     test('nothing when the user never applied', () {
       expect(
         DonorApplicationHistoryEntry.combine(uid: 'u1', donor: null, history: const []),
@@ -97,7 +119,12 @@ void main() {
 
     final entries = DonorApplicationHistoryEntry.combine(
       uid: 'u1',
-      donor: {'applicationStatus': 'pending', 'appliedForDonorAt': secondApplied},
+      donor: {
+        'applicationStatus': 'pending',
+        'bloodType': 'Unknown',
+        'confirmedBloodType': 'B+',
+        'appliedForDonorAt': secondApplied,
+      },
       history: [MapEntry('u1_1764720000000', closed('rejected', firstApplied))],
     );
     const DonationHistory donations = (
@@ -124,6 +151,9 @@ void main() {
 
     expect(find.text('Under Review'), findsOneWidget);
     expect(find.text('Not Approved'), findsOneWidget);
+
+    expect(find.text('Blood type: B+ (confirmed by PRC)'), findsOneWidget);
+    expect(find.text('Blood type: not known yet'), findsOneWidget);
 
     await tester.tap(find.text('Not Approved'));
     await tester.pumpAndSettle();

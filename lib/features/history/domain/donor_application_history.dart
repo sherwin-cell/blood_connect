@@ -19,6 +19,7 @@ class DonorApplicationHistoryEntry {
     this.prcNote,
     this.reapplicationAllowed,
     this.declaredBloodType,
+    this.confirmedBloodType,
   });
 
   final String id;
@@ -46,11 +47,21 @@ class DonorApplicationHistoryEntry {
   /// The blood type the applicant declared ("Unknown" when not known).
   final String? declaredBloodType;
 
+  /// The blood type PRC confirmed by blood typing at the visit (§3.4), or
+  /// null when PRC has not typed the applicant (yet).
+  final String? confirmedBloodType;
+
   bool get isClosed => status == 'rejected' || status == 'cancelled';
 
   static String? _text(dynamic value) {
     final s = value?.toString().trim();
     return (s == null || s.isEmpty) ? null : s;
+  }
+
+  /// A real blood type, upper case; never "Unknown".
+  static String? _bloodType(dynamic value) {
+    final t = _text(value)?.toUpperCase();
+    return (t == null || t == 'UNKNOWN') ? null : t;
   }
 
   /// The submission time in ms, as the admin portal computes it.
@@ -89,6 +100,7 @@ class DonorApplicationHistoryEntry {
         ? data['reapplicationAllowed'] as bool
         : null,
     declaredBloodType: _text(data['bloodType']),
+    confirmedBloodType: _bloodType(data['confirmedBloodType']),
   );
 
   static DonorApplicationHistoryEntry _fromCurrent(
@@ -122,6 +134,7 @@ class DonorApplicationHistoryEntry {
           ? donor['reapplicationAllowed'] as bool
           : null,
       declaredBloodType: _text(donor['bloodType']),
+      confirmedBloodType: _bloodType(donor['confirmedBloodType']),
     );
   }
 

@@ -104,12 +104,22 @@ class DonorStatusCardData {
         tone: DonorStatusTone.waiting,
       );
     }
-    switch (donor['donationAvailabilityStatus']?.toString().trim()) {
-      case 'on_interval':
-        return (value: 'On donation interval', tone: DonorStatusTone.waiting);
-      // Same meaning as the admin portal's "Medical Hold".
-      case 'medical_hold':
-        return (value: 'On hold by PRC', tone: DonorStatusTone.blocked);
+    final availability = donor['donationAvailabilityStatus']
+        ?.toString()
+        .trim();
+    // Same meaning as the admin portal's "Medical Hold".
+    if (availability == 'medical_hold') {
+      return (value: 'On hold by PRC', tone: DonorStatusTone.blocked);
+    }
+    // PRC recorded a completed donation (Official Workflow §3.6): shown as
+    // Donation Completed, with the last donation and next eligible date on
+    // the card, even while the donor rests before the next visit.
+    if (donor['donationStatus']?.toString().trim().toLowerCase() ==
+        'completed') {
+      return (value: 'Donation Completed', tone: DonorStatusTone.positive);
+    }
+    if (availability == 'on_interval') {
+      return (value: 'On donation interval', tone: DonorStatusTone.waiting);
     }
     return donor['isAvailableForDonation'] == true
         ? (value: 'Available to donate', tone: DonorStatusTone.positive)
@@ -122,13 +132,25 @@ class DonorStatusCardData {
     final statuses = [
       for (final o in offers) o['status']?.toString().trim().toLowerCase(),
     ];
+    // The donor's donated blood is assigned to a request they chose
+    // (Official Workflow §4.4-§4.5).
+    final assigned = offers.any(
+      (o) =>
+          o['status']?.toString().trim().toLowerCase() == OfferStatus.donated &&
+          o['source']?.toString().trim().toLowerCase() ==
+              OfferStatus.sourceDonation,
+    );
+    if (assigned) {
+      return (value: 'Assigned to a request', tone: DonorStatusTone.positive);
+    }
+    // Older offers, made before donors responded with donated blood.
     if (statuses.any(
       (s) => s == OfferStatus.approved || s == OfferStatus.legacyAccepted,
     )) {
       return (value: 'Confirmed by PRC', tone: DonorStatusTone.positive);
     }
     if (statuses.contains(OfferStatus.pending)) {
-      return (value: 'Offer waiting for PRC', tone: DonorStatusTone.waiting);
+      return (value: 'Waiting for PRC', tone: DonorStatusTone.waiting);
     }
     return (value: 'No active match', tone: DonorStatusTone.neutral);
   }

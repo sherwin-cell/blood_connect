@@ -383,7 +383,7 @@ class _ApplicationHistory extends StatelessWidget {
                     reference: entry.isCurrent
                         ? 'Donor Application (latest)'
                         : 'Donor Application',
-                    summary: _declaredLabel(entry.declaredBloodType),
+                    summary: _bloodTypeLabel(entry),
                     place: prcFacility,
                     date: entry.appliedAt,
                     badge: _applicationBadge(entry.status),
@@ -403,11 +403,21 @@ class _ApplicationHistory extends StatelessWidget {
   }
 }
 
-String _declaredLabel(String? type) {
+/// The declared type, or "Unknown" (the applicant did not know it).
+String _declaredType(String? type) {
   final t = type?.trim() ?? '';
-  return t.isEmpty || t.toLowerCase() == 'unknown'
-      ? 'Blood type declared: Unknown'
-      : 'Blood type declared: ${t.toUpperCase()}';
+  return t.isEmpty || t.toLowerCase() == 'unknown' ? 'Unknown' : t.toUpperCase();
+}
+
+/// PRC's blood typing wins over what the applicant declared (§3.4).
+String _bloodTypeLabel(DonorApplicationHistoryEntry e) {
+  if (e.confirmedBloodType != null) {
+    return 'Blood type: ${e.confirmedBloodType} (confirmed by PRC)';
+  }
+  final declared = _declaredType(e.declaredBloodType);
+  return declared == 'Unknown'
+      ? 'Blood type: not known yet'
+      : 'Blood type declared: $declared';
 }
 
 _Badge _applicationBadge(String status) => switch (status) {
@@ -447,7 +457,9 @@ void _showApplicationDetails(
     badge: _applicationBadge(e.status),
     rows: [
       ('Submitted on', _formatDate(e.appliedAt)),
-      ('Blood type declared', _declaredLabel(e.declaredBloodType).split(': ').last),
+      if (e.confirmedBloodType != null)
+        ('Blood type (confirmed by PRC)', e.confirmedBloodType!),
+      ('Blood type declared', _declaredType(e.declaredBloodType)),
       if (e.decidedAt != null)
         (
           e.status == 'cancelled' ? 'Cancelled on' : 'Decided on',

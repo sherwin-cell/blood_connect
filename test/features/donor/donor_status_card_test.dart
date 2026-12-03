@@ -87,6 +87,44 @@ void main() {
       expect(unknown.bloodType, 'Not yet known');
     });
 
+    test('a recorded donation shows Donation Completed (§3.6)', () {
+      final c = card({
+        ...activeDonor(available: false, availability: 'on_interval'),
+        'donationStatus': 'completed',
+      });
+      expect(c.donationStatus.value, 'Donation Completed');
+      expect(c.donationStatus.tone, DonorStatusTone.positive);
+      // PRC's hold still wins.
+      expect(
+        card({
+          ...activeDonor(available: false, availability: 'medical_hold'),
+          'donationStatus': 'completed',
+        }).donationStatus.value,
+        'On hold by PRC',
+      );
+    });
+
+    test('matching status follows donation responses (§4.5)', () {
+      expect(
+        card(activeDonor(), [
+          {'status': 'donated', 'source': 'donation'},
+        ]).matchingStatus.value,
+        'Assigned to a request',
+      );
+      expect(
+        card(activeDonor(), [
+          {'status': 'not_used', 'source': 'donation'},
+        ]).matchingStatus.value,
+        'No active match',
+      );
+      expect(
+        card(activeDonor(), [
+          {'status': 'pending'},
+        ]).matchingStatus.value,
+        'Waiting for PRC',
+      );
+    });
+
     test('PRC-confirmed blood type wins over the application (§3.4)', () {
       // Applied with "I don't know my blood type yet"; PRC typed it at the
       // visit. Approved but not yet activated (first donation pending lab).
@@ -120,7 +158,7 @@ void main() {
           {'status': 'pending'},
           {'status': 'rejected'},
         ]).matchingStatus.value,
-        'Offer waiting for PRC',
+        'Waiting for PRC',
       );
       expect(
         card(activeDonor(), [
@@ -192,7 +230,7 @@ void main() {
     expect(find.text('Donor Status Card'), findsOneWidget);
     expect(find.text('Confirmed by PRC'), findsOneWidget);
     expect(find.text('Available to donate'), findsOneWidget);
-    expect(find.text('Offer waiting for PRC'), findsOneWidget);
+    expect(find.text('Waiting for PRC'), findsOneWidget);
     expect(find.text('Mar 1, 2026'), findsOneWidget);
     expect(find.text('Dec 1, 2025'), findsOneWidget);
     // The next eligible date is shown once, on the card, not again below it.
