@@ -173,32 +173,22 @@ service cloud.firestore {
       return ['pending', 'approved', 'accepted'];
     }
 
-    // An approved donor whom PRC marked available for donation.
-    // Approved and activated by PRC, marked available, and on or after a
-    // valid nextEligibleDonationDate. Stricter than DonorEligibility in the
-    // app and is_donor_eligible in blood_connect_backend, which treat a
-    // missing date as eligible.
-    function isEligibleDonor() {
-      let donorPath =
-        /databases/$(database)/documents/donors/$(request.auth.uid);
-      return isAuthenticated()
-        && exists(donorPath)
-        && get(donorPath).data.get('donorStatus', '') == 'approved'
-        && get(donorPath).data.get('isDonor', false) == true
-        && get(donorPath).data.get('isAvailableForDonation', false) == true
-        && nextEligibleDateReached(get(donorPath).data)
-        // The donor paused donating, or asked PRC to stop being a donor.
-        && !donorPausedNow(get(donorPath).data)
-        && get(donorPath).data.get('withdrawalRequest', {}).get('status', '') != 'pending';
-    }
-
-    // donors/{uid}.donorPause: the donor's own "not available for now"
-    // (until a date, or until they resume).
-    function donorPausedNow(donor) {
-      let pause = donor.get('donorPause', {});
-      return pause is map
-        && pause.get('paused', false) == true
-        && (pause.get('until', null) == null || pause.get('until', null) > request.time);
+    // Donor identity fields that must never be stored on an offer: the
+    // requester can read their request's offers and donors stay anonymous
+    // to requesters (they see only the DNR code). Offers are written only by
+    // the backend and the admin portal now; this list stays the single
+    // reference: blood_connect_backend strips the same fields
+    // (scripts/strip_offer_donor_identity.py, checked by its tests).
+    function offerIdentityFields() {
+      return [
+        'donorName',
+        'donorFullName',
+        'donorContact',
+        'donorPhone',
+        'donorMobile',
+        'donorEmail',
+        'donorPhotoUrl'
+      ];
     }
 
     // An active donor's pause / resume: only donorPause changes.
@@ -226,20 +216,6 @@ service cloud.firestore {
         && entry.requestedAt == request.time
         && entry.requestedBy == request.auth.uid
         && entry.status == 'pending';
-    }
-
-    // nextEligibleDonationDate is stored only as a YYYY-MM-DD string in
-    // Philippine time (UTC+8): the admin portal writes it when PRC activates
-    // a donor (the only way isDonor becomes true) and after each donation.
-    // Fails closed: a missing, null, malformed or non-string value (e.g. a
-    // Timestamp or number), or an impossible date such as 2026-02-31 (which
-    // makes timestamp.date() fail), denies the offer.
-    function nextEligibleDateReached(donor) {
-      let next = donor.get('nextEligibleDonationDate', null);
-      return next is string
-        && next.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
-        && request.time + duration.value(8, 'h') >= timestamp.date(
-             int(next[0:4]), int(next[5:7]), int(next[8:10]));
     }
 
     // The signed-in user finished identity verification, as the app checks
@@ -292,117 +268,6 @@ service cloud.firestore {
       return ['faceVerified', 'faceVerification', 'idVerified',
               'idVerificationStatus', 'verificationStatus', 'verified',
               'isVerified', 'verifiedAt', 'verifiedBy'];
-    }
-
-    // Administrative donor fields that ordinary users
-    // must never create or modify.
-    function donorAdminFields() {
-      return [
-        // Declared when applying and verified by PRC at screening; offers
-        // are matched against it, so only PRC may change it afterwards. A
-        // donor can declare a new one only in a new application (below).
-        'bloodType',
-
-        // Only PRC decides whether a rejected applicant may apply again.
-        'reapplicationAllowed',
-
-        'applicationStatus',
-        'donorStatus',
-        'status',
-        'verified',
-        'reviewEventId',
-        'reviewedBy',
-        'reviewedAt',
-        'rejectionReason',
-
-        'donorActivationStatus',
-        'isDonor',
-        'activatedAt',
-        'activatedBy',
-
-        'appointment',
-        'appointmentStatus',
-        'appointmentScheduledAt',
-        'appointmentScheduledBy',
-        'appointmentUpdatedAt',
-        'appointmentUpdatedBy',
-
-        'screening',
-        'screeningStatus',
-        'collection',
-        'collectionStatus',
-
-        'lastDonationDate',
-        'nextEligibleDonationDate',
-        'donationIntervalMonths',
-        // Donation interval (admin portal): source of the applied interval,
-        // PRC's donor-specific override, and explicit recalculations.
-        'donationIntervalSource',
-        'donationIntervalOverrideMonths',
-        'donationIntervalOverrideReason',
-        'donationIntervalOverrideBy',
-        'donationIntervalOverrideAt',
-        'nextEligibleRecalculatedAt',
-        'nextEligibleRecalculatedBy',
-        'nextEligibleRecalculatedFrom',
-
-        'donationAvailabilityStatus',
-        'availabilityReview',
-        'isAvailableForDonation',
-
-        // PRC's archive of a rejected application (admin portal).
-        'archived',
-        'archivedAt',
-        'archivedBy',
-        'restoredAt',
-        'restoredBy'
-      ];
-    }
-
-    // Donor identity fields that must never be stored on an offer: the
-    // requester can read their request's offers and donors stay anonymous
-    // to requesters (they see only the DNR code).
-    function offerIdentityFields() {
-      return [
-        'donorName',
-        'donorFullName',
-        'donorContact',
-        'donorPhone',
-        'donorMobile',
-        'donorEmail',
-        'donorPhotoUrl'
-      ];
-    }
-
-    // The only fields a donor may write when creating an offer: what
-    // DonorRepository.submitOffer sends (RequestSummary.offerFields adds
-    // requestBloodType, component, urgency, neededByDate, hospitalName).
-    function offerCreateFields() {
-      return [
-        'requestId',
-        'donorId',
-        'donorBloodType',
-        'requestBloodType',
-        'component',
-        'urgency',
-        'neededByDate',
-        'hospitalName',
-        'status',
-        'createdAt'
-      ];
-    }
-
-    // PRC's record of a donation on an offer (admin portal Mark Donated):
-    // the actual donation date and the interval applied. Written only by
-    // PRC; later interval setting changes never rewrite it.
-    function offerDonationRecordFields() {
-      return [
-        'donatedOn',
-        'donationType',
-        'intervalAppliedMonths',
-        'intervalSource',
-        'nextEligibleDonationDate'
-      ];
     }
 
     // settings/donation: PRC's donation intervals by donation type. Only
