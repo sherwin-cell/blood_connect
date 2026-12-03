@@ -35,6 +35,14 @@ void main() {
         NotificationRoute.announcements,
       );
       expect(
+        NotificationRouter.routeFor({'type': 'donation_available'}),
+        NotificationRoute.bloodRequests,
+      );
+      expect(
+        NotificationRouter.routeFor({'route': 'blood_requests'}),
+        'blood_requests',
+      );
+      expect(
         NotificationRouter.routeFor({'route': 'announcements'}),
         'announcements',
       );

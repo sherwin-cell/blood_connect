@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../features/announcements/presentation/screens/announcements_screen.dart';
 import '../../features/blood_request/presentation/screens/blood_request_detail_screen.dart';
 import '../../features/chat/presentation/screens/prc_chat_room_screen.dart';
+import '../../features/donor/presentation/screens/compatible_requests_screen.dart';
 import '../../features/donor/presentation/screens/matched_donor_detail_screen.dart';
 import '../../features/donor/presentation/screens/my_offers_screen.dart';
 
@@ -21,6 +22,9 @@ abstract final class NotificationRoute {
   static const chat = 'chat';
   static const home = 'home';
   static const announcements = 'announcements';
+
+  /// The donor's matched Blood Requests list (donation available, §4.3).
+  static const bloodRequests = 'blood_requests';
 }
 
 /// Opens the screen a notification points to.
@@ -93,6 +97,10 @@ class NotificationRouter {
             builder: (_) =>
                 PrcChatRoomScreen(chatId: chatId, otherUserName: name),
           ),
+        );
+      case NotificationRoute.bloodRequests:
+        navigator.push(
+          MaterialPageRoute(builder: (_) => const CompatibleRequestsScreen()),
         );
       case NotificationRoute.announcements:
         navigator.push(
@@ -176,6 +184,7 @@ class NotificationRouter {
     }
     if (type == 'request_open') return NotificationRoute.request;
     if (type == 'announcement') return NotificationRoute.announcements;
+    if (type == 'donation_available') return NotificationRoute.bloodRequests;
     return NotificationRoute.activity;
   }
 
