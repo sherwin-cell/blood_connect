@@ -9,6 +9,7 @@ import '../../../../core/widgets/pill_switcher.dart';
 import '../../../blood_request/domain/request_progress.dart';
 import '../../../blood_request/presentation/screens/my_request_details_screen.dart';
 import '../../../blood_request/presentation/widgets/request_progress_widgets.dart';
+import '../../../donor/domain/donor_activity_summary.dart';
 import '../../../donor/presentation/screens/apply_donor_welcomescreen.dart';
 import '../../../donor/presentation/screens/my_donor_application_screen.dart';
 import '../../../requests/presentation/request_rejection_screen.dart';
@@ -372,6 +373,16 @@ class _DonationActivityState extends State<_DonationActivity> {
           .doc(widget.userId)
           .snapshots();
 
+  // PRC's donation records (§3.6). A refused query (rules not deployed)
+  // shows no donation line instead of an error.
+  late final Stream<List<Map<String, dynamic>>> _donations = FirebaseFirestore
+      .instance
+      .collection('donations')
+      .where('userId', isEqualTo: widget.userId)
+      .snapshots()
+      .map((s) => [for (final d in s.docs) d.data()])
+      .handleError((Object _) {});
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -410,14 +421,30 @@ class _DonationActivityState extends State<_DonationActivity> {
                         data['status'] as String? ??
                         DonorStatus.pending)
                     .toLowerCase();
-            return _DonorApplicationTile(
-              userId: widget.userId,
-              status: status,
-              rejectionReason:
-                  data['rejectionReason'] as String? ??
-                  data['adminNotes'] as String?,
-              // PRC decides whether a rejected applicant may apply again.
-              canResubmit: data['reapplicationAllowed'] == true,
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _DonorApplicationTile(
+                  userId: widget.userId,
+                  status: status,
+                  label: DonorActivitySummary.applicationLabel(data),
+                  rejectionReason:
+                      data['rejectionReason'] as String? ??
+                      data['adminNotes'] as String?,
+                  // PRC decides whether a rejected applicant may apply again.
+                  canResubmit: data['reapplicationAllowed'] == true,
+                ),
+                StreamBuilder<List<Map<String, dynamic>>>(
+                  stream: _donations,
+                  initialData: const [],
+                  builder: (context, donations) => DonorProgressCard(
+                    visit: DonorActivitySummary.visit(data),
+                    donation: DonorActivitySummary.latestDonation(
+                      donations.data ?? const [],
+                    ),
+                  ),
+                ),
+              ],
             );
           },
         ),
@@ -426,20 +453,72 @@ class _DonationActivityState extends State<_DonationActivity> {
   }
 }
 
+/// The donor's PRC visit and latest donation (Official Workflow §6.1 #7).
+/// Nothing is shown before the first booking or donation.
+class DonorProgressCard extends StatelessWidget {
+  const DonorProgressCard({super.key, this.visit, this.donation});
+
+  final DonorActivityLine? visit;
+  final DonorActivityLine? donation;
+
+  @override
+  Widget build(BuildContext context) {
+    if (visit == null && donation == null) return const SizedBox.shrink();
+    Widget line(IconData icon, String title, DonorActivityLine l) => ListTile(
+      dense: true,
+      leading: Icon(icon, color: AppColors.primaryRed),
+      title: Text(
+        title,
+        style: const TextStyle(fontSize: 13, color: Colors.black54),
+      ),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l.value,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+              color: Colors.black87,
+            ),
+          ),
+          if (l.detail != null)
+            Text(l.detail!, style: const TextStyle(fontSize: 12)),
+        ],
+      ),
+    );
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        children: [
+          if (visit != null) line(Icons.event_outlined, 'PRC visit', visit!),
+          if (donation != null)
+            line(Icons.bloodtype_outlined, 'Latest donation', donation!),
+        ],
+      ),
+    );
+  }
+}
+
 class _DonorApplicationTile extends StatelessWidget {
   const _DonorApplicationTile({
     required this.userId,
     required this.status,
+    required this.label,
     required this.rejectionReason,
     required this.canResubmit,
   });
 
   final String userId;
   final String status;
+
+  /// "Active Donor" once PRC activated the donor, else the status label.
+  final String label;
   final String? rejectionReason;
   final bool canResubmit;
 
   Color get _statusColor => switch (status) {
+    _ when label == 'Active Donor' => Colors.green,
     DonorStatus.approved => Colors.green,
     DonorStatus.rejected => AppColors.primaryRed,
     DonorStatus.cancelled => Colors.grey,
@@ -455,10 +534,10 @@ class _DonorApplicationTile extends StatelessWidget {
         subtitle: Text(
           status == DonorStatus.rejected && (rejectionReason ?? '').isNotEmpty
               ? 'Rejected — tap to view reason'
-              : 'Status: ${DonorStatus.label(status)} · tap to view your application',
+              : 'Status: $label · tap to view your application',
         ),
         trailing: Text(
-          DonorStatus.label(status),
+          label,
           style: TextStyle(color: _statusColor, fontWeight: FontWeight.bold),
         ),
         onTap: status == DonorStatus.rejected
