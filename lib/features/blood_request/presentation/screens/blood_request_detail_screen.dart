@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../../donor/data/repositories/donor_repository_impl.dart';
+import '../../../donor/data/appointment_api.dart';
 import '../../../donor/presentation/donor_offer_state.dart';
 import '../../../referral/presentation/refer_friend_screen.dart';
 import '../../domain/request_summary.dart';
@@ -52,18 +53,22 @@ class _BloodRequestDetailScreenState extends State<BloodRequestDetailScreen> {
         : DonorOfferState.watch(uid, repository: _repository);
   }
 
-  Future<void> _offer() async {
+  /// Respond (Official Workflow §4.4): assign the donor's available
+  /// donation of this blood type to this request.
+  Future<void> _offer(RequestSummary request, DonorOfferState state) async {
     if (!await confirmMedicalNotice(context) || !mounted) return;
     setState(() => _submitting = true);
     Object? error;
+    String message =
+        'Thank you! Your donated blood is now assigned to this request.';
     try {
       final offer = widget.offer;
       if (offer != null) {
         await offer(widget.requestId);
       } else {
-        await _repository.offerToDonate(
+        message = await DonationApi().respond(
+          donationId: state.donationFor(request)!['id'].toString(),
           requestId: widget.requestId,
-          donorId: FirebaseAuth.instance.currentUser!.uid,
         );
       }
     } catch (e) {
@@ -75,7 +80,7 @@ class _BloodRequestDetailScreenState extends State<BloodRequestDetailScreen> {
       SnackBar(
         content: Text(
           error == null
-              ? 'Offer sent! PRC will review it and contact you.'
+              ? message
               : error.toString().replaceFirst('Exception: ', ''),
         ),
         backgroundColor: error == null ? Colors.green : Colors.red,
@@ -187,8 +192,7 @@ class _BloodRequestDetailScreenState extends State<BloodRequestDetailScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '$unitsText'
-                      '${r.component == null ? '' : ' · ${r.component}'}',
+                      unitsText,
                       style: const TextStyle(color: Colors.black54),
                     ),
                     if (r.isUrgent) ...[
@@ -209,18 +213,11 @@ class _BloodRequestDetailScreenState extends State<BloodRequestDetailScreen> {
               const RequestSectionTitle('Request Information'),
               RequestInfoRows(
                 rows: [
-                  // A limited view already shows the ID as its title.
+                  // Official Workflow §4.3, in its order. A limited view
+                  // already shows the ID as its title.
                   if (!restricted)
                     ('Request ID', RequestInfoRows.value(r.reference)),
                   ('Blood Type Needed', RequestInfoRows.value(r.bloodType)),
-                  ('Units Needed', RequestInfoRows.value(unitsText)),
-                  if (r.component != null)
-                    ('Component', RequestInfoRows.value(r.component!)),
-                  ('Hospital', RequestInfoRows.value(hospitalText)),
-                  (
-                    'Date Needed',
-                    RequestInfoRows.value(formatRequestDate(r.neededBy)),
-                  ),
                   (
                     'Urgency Level',
                     r.isUrgent
@@ -230,6 +227,18 @@ class _BloodRequestDetailScreenState extends State<BloodRequestDetailScreen> {
                           )
                         : RequestInfoRows.value('Normal'),
                   ),
+                  ('Units Needed', RequestInfoRows.value(unitsText)),
+                  ('Hospital', RequestInfoRows.value(hospitalText)),
+                  (
+                    'General Location',
+                    RequestInfoRows.value(r.generalLocation ?? 'Not specified'),
+                  ),
+                  (
+                    'Required Date',
+                    RequestInfoRows.value(formatRequestDate(r.neededBy)),
+                  ),
+                  if (r.neededByTime != null)
+                    ('Required Time', RequestInfoRows.value(r.neededByTime!)),
                 ],
               ),
             ],
@@ -306,7 +315,7 @@ class _BloodRequestDetailScreenState extends State<BloodRequestDetailScreen> {
         SizedBox(
           height: 52,
           child: ElevatedButton.icon(
-            onPressed: canOffer && !_submitting ? _offer : null,
+            onPressed: canOffer && !_submitting ? () => _offer(r, state) : null,
             style: ElevatedButton.styleFrom(
               backgroundColor: requestRed,
               foregroundColor: Colors.white,
@@ -321,7 +330,9 @@ class _BloodRequestDetailScreenState extends State<BloodRequestDetailScreen> {
                     ),
                   )
                 : Icon(offered ? Icons.check : Icons.volunteer_activism),
-            label: Text(offered ? 'Offer Sent' : 'Offer to Donate'),
+            label: Text(
+              offered ? 'Request Chosen' : 'Respond with My Donated Blood',
+            ),
           ),
         ),
       ],

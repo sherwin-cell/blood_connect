@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../core/constants/statuses.dart';
@@ -7,12 +9,21 @@ import '../../blood_request/domain/request_summary.dart';
 import '../data/repositories/donor_repository_impl.dart';
 
 /// What the signed-in user may do on donor-facing request screens.
+///
+/// Donation-first matching (Official Workflow §4.1-§4.5): a donor responds
+/// with an already-collected donation PRC confirmed available, and only to
+/// requests for that donation's PRC-confirmed blood type. The 3-month rest
+/// stops giving new blood, not choosing a request for blood already given.
 class DonorOfferState {
   const DonorOfferState({
     required this.donor,
     this.activeOfferRequestIds = const {},
     this.ownRequestIds = const {},
+    this.availableDonations = const [],
   });
+
+  /// The donor's donations PRC confirmed available (`donations`, with `id`).
+  final List<Map<String, dynamic>> availableDonations;
 
   /// `donors/{uid}`, or null when the user never applied.
   final Map<String, dynamic>? donor;
@@ -23,20 +34,42 @@ class DonorOfferState {
   /// The user's own requests (never offered to them).
   final Set<String> ownRequestIds;
 
-  String get bloodType =>
-      (donor?['bloodType'] ?? '').toString().trim().toUpperCase();
+  /// The PRC-confirmed blood type (§3.4), else the one in the application.
+  String get bloodType {
+    final confirmed = (donor?['confirmedBloodType'] ?? '').toString().trim();
+    final own = (donor?['bloodType'] ?? '').toString().trim();
+    return (confirmed.isNotEmpty ? confirmed : own).toUpperCase();
+  }
 
-  /// Why this donor cannot offer at all right now, or null.
+  static String _type(Map<String, dynamic> donation) =>
+      (donation['confirmedBloodType'] ?? '').toString().trim().toUpperCase();
+
+  /// The donation this donor would assign to [request]: the oldest
+  /// available one of the request's blood type, or null.
+  Map<String, dynamic>? donationFor(RequestSummary request) {
+    for (final d in availableDonations) {
+      if (_type(d) == request.bloodType.trim().toUpperCase()) return d;
+    }
+    return null;
+  }
+
+  /// Why this donor cannot respond at all right now, or null.
   String? get blockingReason {
     final d = donor;
     if (d == null) {
-      return 'Apply as a blood donor and wait for PRC approval before '
-          'offering to donate.';
+      return 'Apply as a blood donor. After you give blood at PRC and PRC '
+          'confirms it, you can choose a request for it.';
     }
-    final reason = DonorEligibility.blockingReason(d);
-    if (reason != null) return reason;
-    if (bloodType.isEmpty) {
-      return 'Your donor record has no blood type yet. Please contact PRC.';
+    if ((d['donorActivationStatus'] ?? '').toString() == 'withdrawn') {
+      return 'You are no longer an active donor.';
+    }
+    final withdrawal = d['withdrawalRequest'];
+    if (withdrawal is Map && withdrawal['status'] == 'pending') {
+      return 'Your request to stop being a donor is with PRC-Sorsogon.';
+    }
+    if (availableDonations.isEmpty) {
+      return 'Matching requests open after you give blood at PRC-Sorsogon '
+          'and PRC confirms your donation is available.';
     }
     return null;
   }
@@ -50,15 +83,17 @@ class DonorOfferState {
       return 'This is your own blood request.';
     }
     if (hasOffered(request.id)) {
-      return 'You already offered to help. PRC will review your offer.';
+      return 'You chose this request. PRC will process your donated blood.';
     }
     if (!request.isOpen) {
-      return 'This request is no longer accepting donor offers.';
+      return 'This request no longer needs donor blood.';
     }
     final blocked = blockingReason;
     if (blocked != null) return blocked;
-    if (request.bloodType != bloodType) {
-      return 'Only ${request.bloodType} donors can offer for this request.';
+    if (donationFor(request) == null) {
+      final types = {for (final d in availableDonations) _type(d)}.join(', ');
+      return 'Your donated blood is $types; this request needs '
+          '${request.bloodType}.';
     }
     return null;
   }
@@ -75,20 +110,39 @@ class DonorOfferState {
         () => repo.streamMyOffers(uid),
         (donor, offers) => (donor, offers),
       ),
-      () => repo.ownRequestIds(uid),
-      (pair, own) => DonorOfferState(
+      () => combineLatest2(
+        () => repo.ownRequestIds(uid),
+        // A refused donations query (e.g. rules not deployed yet) must not
+        // wipe the whole state: the donor's own requests would then be
+        // listed as matches. No donations is the safe fallback.
+        () => _orEmpty(
+          repo.watchAvailableDonations(uid),
+          const <Map<String, dynamic>>[],
+        ),
+        (own, donations) => (own, donations),
+      ),
+      (pair, more) => DonorOfferState(
         donor: pair.$1,
         activeOfferRequestIds: {
           for (final offer in pair.$2)
-            if (OfferStatus.isActive(offer.data()['status']?.toString()))
+            if (OfferStatus.isActive(offer.data()['status']?.toString()) ||
+                offer.data()['status'] == 'donated')
               (offer.data()['requestId'] ?? offer.reference.parent.parent!.id)
                   .toString(),
         },
-        ownRequestIds: own,
+        ownRequestIds: more.$1,
+        availableDonations: more.$2,
       ),
     );
   }
 }
+
+/// [source], or [fallback] once when it fails (the error is not passed on).
+Stream<T> _orEmpty<T>(Stream<T> source, T fallback) => source.transform(
+  StreamTransformer<T, T>.fromHandlers(
+    handleError: (error, stack, sink) => sink.add(fallback),
+  ),
+);
 
 /// Medical eligibility notice shown before every offer. True to continue.
 Future<bool> confirmMedicalNotice(BuildContext context) async {
@@ -102,17 +156,16 @@ Future<bool> confirmMedicalNotice(BuildContext context) async {
           SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Medical Eligibility Notice',
+              'Give your donated blood to this request?',
               style: TextStyle(fontSize: 18),
             ),
           ),
         ],
       ),
       content: const Text(
-        'Offering to donate does not guarantee medical eligibility. You will '
-        'undergo a standard medical screening at the designated blood '
-        'donation center before donating. PRC reviews every offer and '
-        'contacts confirmed donors.',
+        'Your blood donated at PRC-Sorsogon will be assigned to this '
+        'request. It can go to only one request, so you cannot change it '
+        'afterwards. PRC handles the testing, processing and release.',
         style: TextStyle(fontSize: 14, color: Colors.black87),
       ),
       actions: [
@@ -126,7 +179,7 @@ Future<bool> confirmMedicalNotice(BuildContext context) async {
             foregroundColor: Colors.white,
           ),
           onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('I Understand & Offer'),
+          child: const Text('Respond'),
         ),
       ],
     ),

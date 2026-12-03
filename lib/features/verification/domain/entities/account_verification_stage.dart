@@ -40,8 +40,8 @@ enum AccountVerificationStage {
             'requests and donor features.';
       case AccountVerificationStage.faceNotVerified:
         return lastCheckFailed
-            ? 'Your last face check did not pass. Retry (5 attempts a day) '
-                  'or wait for PRC to review your account.'
+            ? 'Your last face check did not pass. You can retry: after 3 '
+                  'failed face checks, verification is locked for 24 hours.'
             : 'Your ID is on file. Complete your selfie check to unlock '
                   'blood requests and donor features.';
       case AccountVerificationStage.verified:
@@ -57,9 +57,9 @@ enum AccountVerificationStage {
             '$actionName.';
       case AccountVerificationStage.faceNotVerified:
         return lastCheckFailed
-            ? 'Your last face check did not pass. Retry (5 attempts a day) '
-                  'or wait for PRC to review your account before you can '
-                  '$actionName.'
+            ? 'Your last face check did not pass. Retry your face check '
+                  'before you can $actionName (after 3 failed face checks, '
+                  'verification is locked for 24 hours).'
             : 'Your ID is on file. Complete your selfie check before you '
                   'can $actionName.';
       case AccountVerificationStage.verified:

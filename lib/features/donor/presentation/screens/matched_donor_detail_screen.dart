@@ -16,17 +16,6 @@ const _grayPill = Color(0xFFF1F1F1);
 const _summaryBlush = Color(0xFFFAEDED);
 const _noteBlue = Color(0xFFEFF6FF);
 
-/// Live offers on [requestId]. The requester may read them (firestore.rules);
-/// only anonymised fields are ever shown.
-Stream<List<MapEntry<String, Map<String, dynamic>>>> matchedDonorOffers(
-  String requestId,
-) => FirebaseFirestore.instance
-    .collection('blood_requests')
-    .doc(requestId)
-    .collection('offers')
-    .snapshots()
-    .map((s) => [for (final d in s.docs) MapEntry(d.id, d.data())]);
-
 /// Rounded status pill used by Matched Donors.
 class MatchStatusPill extends StatelessWidget {
   const MatchStatusPill(
@@ -85,14 +74,12 @@ class MatchedDonorDetailScreen extends StatefulWidget {
     super.key,
     required this.requestId,
     this.request,
-    this.offers,
   });
 
   final String requestId;
 
   /// Test hooks; default to Firestore.
   final Stream<Map<String, dynamic>?>? request;
-  final Stream<List<MapEntry<String, Map<String, dynamic>>>>? offers;
 
   @override
   State<MatchedDonorDetailScreen> createState() =>
@@ -107,9 +94,6 @@ class _MatchedDonorDetailScreenState extends State<MatchedDonorDetailScreen> {
           .doc(widget.requestId)
           .snapshots()
           .map((s) => s.data());
-
-  late final Stream<List<MapEntry<String, Map<String, dynamic>>>> _offers =
-      widget.offers ?? matchedDonorOffers(widget.requestId);
 
   @override
   Widget build(BuildContext context) {
@@ -140,45 +124,31 @@ class _MatchedDonorDetailScreenState extends State<MatchedDonorDetailScreen> {
           if (data == null) {
             return const _Message('This blood request is no longer available.');
           }
-          return StreamBuilder<List<MapEntry<String, Map<String, dynamic>>>>(
-            stream: _offers,
-            builder: (context, offers) {
-              if (offers.hasError) {
-                return const _Message('Could not load the matched donor.');
-              }
-              if (!offers.hasData) {
-                return const Center(
-                  child: CircularProgressIndicator(color: matchRed),
-                );
-              }
-              final match = RequestMatch(
-                RequestProgress.fromFirestore(widget.requestId, data),
-                offers.data!,
-              );
-              return ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-                children: [
-                  _SummaryCard(match),
-                  const SizedBox(height: 24),
-                  const _SectionTitle('Matched Donor (Anonymized)'),
-                  const SizedBox(height: 10),
-                  if (match.donors.isEmpty)
-                    _NoDonorYet(match)
-                  else
-                    for (final d in match.donors)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: _DonorCard(d),
-                      ),
-                  const SizedBox(height: 14),
-                  const _SectionTitle('Request Timeline'),
-                  const SizedBox(height: 12),
-                  _Timeline(match),
-                  const SizedBox(height: 24),
-                  const _InfoNote(),
-                ],
-              );
-            },
+          final match = RequestMatch(
+            RequestProgress.fromFirestore(widget.requestId, data),
+          );
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+            children: [
+              _SummaryCard(match),
+              const SizedBox(height: 24),
+              const _SectionTitle('Matched Donor (Anonymized)'),
+              const SizedBox(height: 10),
+              if (match.donors.isEmpty)
+                _NoDonorYet(match)
+              else
+                for (final d in match.donors)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _DonorCard(d),
+                  ),
+              const SizedBox(height: 14),
+              const _SectionTitle('Request Timeline'),
+              const SizedBox(height: 12),
+              _Timeline(match),
+              const SizedBox(height: 24),
+              const _InfoNote(),
+            ],
           );
         },
       ),
@@ -353,7 +323,9 @@ class _DonorCard extends StatelessWidget {
               ],
               const SizedBox(height: 2),
               Text(
-                'Blood Type: ${donor.bloodType}',
+                donor.bloodTypeConfirmed
+                    ? 'Blood Type: ${donor.bloodType} (PRC-confirmed)'
+                    : 'Blood Type: ${donor.bloodType}',
                 style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
               ),
             ],
@@ -377,9 +349,12 @@ class _NoDonorYet extends StatelessWidget {
         ? '${RequestProgress.prc} has matched your request. Donor details '
               'are being finalised.'
         : inProgress
-        ? '${match.pendingOffers} '
-              '${match.pendingOffers == 1 ? 'donor has' : 'donors have'} '
+        ? '${match.pendingResponses} '
+              '${match.pendingResponses == 1 ? 'donor has' : 'donors have'} '
               'offered. ${RequestProgress.prc} is screening them.'
+        : match.awaitingMatchingAuthorization
+        ? '${RequestProgress.prc} is checking its blood stock. Donors are '
+              'asked only if PRC needs them for your request.'
         : 'Matching donors were alerted. No donor has offered yet.';
     return Container(
       padding: const EdgeInsets.all(14),

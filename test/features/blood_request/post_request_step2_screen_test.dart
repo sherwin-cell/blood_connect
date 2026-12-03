@@ -17,6 +17,7 @@ void main() {
 
   Finder bloodTypeField() => find.byKey(const ValueKey('bloodTypeField'));
   Finder unitsField() => find.byKey(const ValueKey('unitsField'));
+  Finder componentField() => find.byKey(const ValueKey('componentField'));
 
   Future<void> selectOption(
     WidgetTester tester,
@@ -30,13 +31,22 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> enterUnits(WidgetTester tester, String units) async {
+    await tester.ensureVisible(unitsField());
+    await tester.enterText(unitsField(), units);
+    await tester.pumpAndSettle();
+  }
+
   Future<void> pickNeededByDate(WidgetTester tester) async {
     final neededBy = find.byKey(const ValueKey('neededByField'));
     await tester.ensureVisible(neededBy);
     await tester.tap(neededBy);
     await tester.pumpAndSettle();
     expect(find.text('Blood needed by'), findsOneWidget);
-    await tester.tap(find.text('OK'));
+    // Shared needed-by sheet: a quick choice, then confirm.
+    await tester.tap(find.text('Tomorrow'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('datePickerConfirm')));
     await tester.pumpAndSettle();
   }
 
@@ -50,13 +60,13 @@ void main() {
       await tester.pumpWidget(buildScreen());
 
       await selectOption(tester, bloodTypeField(), 'B+');
-      await selectOption(tester, unitsField(), '2');
-      await tester.enterText(
-        find.widgetWithText(
-          TextFormField,
-          'Latest Hemoglobin / Hematocrit (e.g., 9.5 g/dL)',
-        ),
-        '9.5 g/dL',
+      // Units and component from the BRF (Official Workflow §2.1);
+      // hemoglobin is not asked for.
+      await enterUnits(tester, '2');
+      await selectOption(tester, componentField(), 'Platelets');
+      expect(
+        find.textContaining('Hemoglobin', findRichText: true),
+        findsNothing,
       );
 
       expect(
@@ -78,7 +88,10 @@ void main() {
         find.descendant(of: unitsField(), matching: find.text('2')),
         findsOneWidget,
       );
-      expect(find.text('9.5 g/dL'), findsOneWidget);
+      expect(
+        find.descendant(of: componentField(), matching: find.text('Platelets')),
+        findsOneWidget,
+      );
 
       // Changing the date again still keeps the Blood Type.
       await pickNeededByDate(tester);
@@ -88,4 +101,49 @@ void main() {
       );
     },
   );
+
+  testWidgets('units and component are required before Next', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(buildScreen());
+    await selectOption(tester, bloodTypeField(), 'O-');
+
+    Future<void> tapNext() async {
+      final next = find.text('Next: Hospital Info');
+      await tester.ensureVisible(next);
+      await tester.tap(next);
+      await tester.pump();
+    }
+
+    await tapNext();
+    expect(
+      find.text('Please enter the number of units needed'),
+      findsOneWidget,
+    );
+
+    Future<void> clearSnackBars() async {
+      ScaffoldMessenger.of(
+        tester.element(find.byType(Scaffold)),
+      ).clearSnackBars();
+      await tester.pumpAndSettle();
+    }
+
+    // Typed, not picked: only whole numbers 1-20 are accepted.
+    await clearSnackBars();
+    await enterUnits(tester, '0');
+    await tapNext();
+    expect(find.text('Units needed must be from 1 to 20'), findsOneWidget);
+
+    await clearSnackBars();
+    await enterUnits(tester, '21');
+    await tapNext();
+    expect(find.text('Units needed must be from 1 to 20'), findsOneWidget);
+
+    await clearSnackBars();
+    await enterUnits(tester, '1');
+    await tapNext();
+    expect(find.text('Please select the blood component'), findsOneWidget);
+  });
 }

@@ -104,7 +104,9 @@ void main() {
       expect(
         p.calloutMessage,
         '2 units ready at PRC-Sorsogon. Pick up by Nov 27, 9:30 PM. '
-        'Blood bank desk, bring a valid ID.',
+        // 3 requested, 2 ready: the requester is told the rest is coming.
+        'The other 1 unit is still being arranged; you will be notified '
+        'when ready. Blood bank desk, bring a valid ID.',
       );
     });
 
@@ -156,7 +158,7 @@ void main() {
         [
           'Request Submitted',
           'Under Review by PRC-Sorsogon',
-          'Donor Matching (if needed)',
+          'Blood Availability',
           'Ready for Pickup',
           'Request Fulfilled',
         ],

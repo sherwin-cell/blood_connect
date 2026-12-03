@@ -6,6 +6,8 @@ import '../../../profile/domain/birthday.dart';
 import 'post_request_step2_screen.dart';
 import '../widgets/step_indicator.dart';
 import '../../../help/presentation/help_guides_screen.dart';
+import '../../../../core/widgets/date_pickers.dart';
+import '../../../../core/widgets/person_name_fields.dart';
 
 class PostRequestStep1Screen extends StatefulWidget {
   const PostRequestStep1Screen({
@@ -28,23 +30,41 @@ class PostRequestStep1Screen extends StatefulWidget {
 class _PostRequestStep1ScreenState extends State<PostRequestStep1Screen> {
   final _formKey = GlobalKey<FormState>();
 
-  final _patientNameController = TextEditingController();
+  // Every name on the request: First / Middle (optional) / Last.
+  // One "Full Name (First Middle Last)" box each, like the donor application.
+  final _patientName = PersonNameControllers.single();
+  final _relativeName = PersonNameControllers.single();
+  final _pickupName = PersonNameControllers.single();
+  final _pickupContactController = TextEditingController();
+
+  /// Who picks up the blood: the representative, or someone else.
+  String _pickupBy = 'representative';
   final _ageController = TextEditingController();
   final _bdayController = TextEditingController();
   final _contactController = TextEditingController();
-  final _relativeNameController = TextEditingController();
 
   String _selectedSex = 'Male';
   final List<String> _sexOptions = ['Male', 'Female', 'Other'];
 
   String _selectedRelationship = 'Family Member';
   final List<String> _relationships = [
+    'Self',
     'Family Member',
     'Relative',
     'Friend',
-    'Self',
     'Other',
   ];
+
+  /// "Who is the patient?" in the requester's words; the stored value is
+  /// the representative's relationship to the patient (Self = the patient
+  /// is the requester, who is also the representative).
+  static const _relationshipLabels = {
+    'Self': 'Me (I am the patient)',
+    'Family Member': 'My family member',
+    'Relative': 'My relative',
+    'Friend': 'My friend',
+    'Other': 'Someone else',
+  };
 
   /// Requester's own birthday from `users/{uid}` (entered at sign-up).
   DateTime? _profileBirthDate;
@@ -108,39 +128,25 @@ class _PostRequestStep1ScreenState extends State<PostRequestStep1Screen> {
 
   @override
   void dispose() {
-    _patientNameController.dispose();
+    _patientName.dispose();
+    _relativeName.dispose();
+    _pickupName.dispose();
+    _pickupContactController.dispose();
     _ageController.dispose();
     _bdayController.dispose();
     _contactController.dispose();
-    _relativeNameController.dispose();
     super.dispose();
   }
 
   // Helper method to show Date Picker for Birthday without the pencil icon
   Future<void> _selectBirthday(BuildContext context) async {
     if (_birthdayLocked) return; // Read-only from the profile.
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime.now().subtract(
-        const Duration(days: 365 * 25),
-      ), // Default ~25 yrs ago
+    final DateTime? picked = await showBirthdayPicker(
+      context,
+      title: "Patient's date of birth",
+      initialDate: _pickedBirthDate,
       firstDate: Birthday.firstDate,
       lastDate: DateTime.now(),
-      initialEntryMode: DatePickerEntryMode
-          .calendarOnly, // Removes the pencil input-mode toggle
-      builder: (context, child) {
-        return Theme(
-          data: ThemeData.light().copyWith(
-            colorScheme: const ColorScheme.light(
-              primary: AppColors.primaryRed,
-              onPrimary: Colors.white,
-              surface: Colors.white,
-              onSurface: Colors.black,
-            ),
-          ),
-          child: child!,
-        );
-      },
     );
 
     if (picked != null) {
@@ -169,17 +175,37 @@ class _PostRequestStep1ScreenState extends State<PostRequestStep1Screen> {
       setState(() => _saving = false);
     }
 
+    // Self: the patient is the requester, who is also the representative.
+    final representative = _isSelf ? _patientName.value : _relativeName.value;
+    final contactNumber = _contactController.text.trim();
+    final pickup = _pickupBy == 'someone_else'
+        ? {
+            'by': 'someone_else',
+            'name': _pickupName.value.full,
+            ..._pickupName.value.toParts(),
+            'contactNumber': _pickupContactController.text.trim(),
+          }
+        : {
+            'by': 'representative',
+            'name': representative.full,
+            ...representative.toParts(),
+            'contactNumber': contactNumber,
+          };
+
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => PostRequestStep2Screen(
-          patientName: _patientNameController.text.trim(),
+          patientName: _patientName.value.full,
+          patientNameParts: _patientName.value.toParts(),
           patientAge: int.parse(_ageController.text.trim()),
           patientBirthday: _bdayController.text.trim(),
           patientSex: _selectedSex,
-          contactNumber: _contactController.text.trim(),
-          relativeName: _relativeNameController.text.trim(),
+          contactNumber: contactNumber,
+          relativeName: representative.full,
+          relativeNameParts: representative.toParts(),
           relationship: _selectedRelationship,
+          bloodPickup: pickup,
         ),
       ),
     );
@@ -274,16 +300,33 @@ class _PostRequestStep1ScreenState extends State<PostRequestStep1Screen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // 1. Patient Name
-                    TextFormField(
-                      controller: _patientNameController,
+                    // Who is the patient? (the representative's relationship)
+                    DropdownButtonFormField<String>(
+                      key: const ValueKey('relationshipField'),
+                      initialValue: _selectedRelationship,
                       decoration: _inputDecoration(
-                        'Patient Name (Surname, First, Middle)',
-                        Icons.person_outline,
+                        'Who is the patient?',
+                        Icons.group_outlined,
                       ),
-                      validator: (val) => val == null || val.trim().isEmpty
-                          ? 'Please enter patient full name'
-                          : null,
+                      items: _relationships
+                          .map(
+                            (r) => DropdownMenuItem(
+                              value: r,
+                              child: Text(_relationshipLabels[r] ?? r),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: _onRelationshipChanged,
+                    ),
+                    const SizedBox(height: 16),
+
+                    // 1. Patient's full name (First Middle Last)
+                    PersonNameFields(
+                      controllers: _patientName,
+                      whose: "the patient's",
+                      title: "Patient's name",
+                      keyPrefix: 'patient',
+                      decoration: _inputDecoration,
                     ),
                     const SizedBox(height: 16),
 
@@ -368,57 +411,108 @@ class _PostRequestStep1ScreenState extends State<PostRequestStep1Screen> {
                     ),
                     const SizedBox(height: 16),
 
-                    // 5. Contact Number
+                    // Representative: the patient themselves for Self.
+                    const Divider(height: 24),
+                    if (_isSelf)
+                      Container(
+                        key: const ValueKey('selfRepresentativeNote'),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade50,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: Colors.grey.shade200),
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(
+                              Icons.badge_outlined,
+                              color: AppColors.primaryRed,
+                              size: 20,
+                            ),
+                            SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'You are the patient, so you are also the '
+                                'representative PRC contacts.',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      PersonNameFields(
+                        controllers: _relativeName,
+                        whose: "the representative's",
+                        title: "Representative's name",
+                        keyPrefix: 'relative',
+                        icon: Icons.badge_outlined,
+                        decoration: _inputDecoration,
+                      ),
+                    const SizedBox(height: 16),
+
+                    // Contact number of the representative
                     TextFormField(
+                      key: const ValueKey('representativeContactField'),
                       controller: _contactController,
                       keyboardType: TextInputType.phone,
                       decoration: _inputDecoration(
-                        'Contact Number',
+                        _isSelf
+                            ? 'Your Contact Number'
+                            : 'Representative Contact Number',
                         Icons.phone_outlined,
                       ),
-                      validator: (val) => val == null || val.length < 7
-                          ? 'Enter valid contact number'
+                      validator: (val) => val == null || val.trim().length < 7
+                          ? 'Enter a valid contact number'
                           : null,
                     ),
-                    const SizedBox(height: 16),
 
-                    // 6. Name of Relative / Relationship Section
-                    const Divider(height: 24),
-                    const Text(
-                      'Representative / Relative Information',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.black54,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    TextFormField(
-                      controller: _relativeNameController,
-                      decoration: _inputDecoration(
-                        'Name of Relative / Contact Person',
-                        Icons.badge_outlined,
-                      ),
-                      validator: (val) => val == null || val.trim().isEmpty
-                          ? 'Enter relative/contact name'
-                          : null,
-                    ),
-                    const SizedBox(height: 16),
-
+                    // Who picks up the blood from PRC.
+                    const Divider(height: 32),
                     DropdownButtonFormField<String>(
-                      initialValue: _selectedRelationship,
+                      key: const ValueKey('pickupByField'),
+                      initialValue: _pickupBy,
                       decoration: _inputDecoration(
-                        'Relationship to Patient',
-                        Icons.group_outlined,
+                        'Who will pick up the blood?',
+                        Icons.local_shipping_outlined,
                       ),
-                      items: _relationships
-                          .map(
-                            (r) => DropdownMenuItem(value: r, child: Text(r)),
-                          )
-                          .toList(),
-                      onChanged: _onRelationshipChanged,
+                      items: [
+                        DropdownMenuItem(
+                          value: 'representative',
+                          child: Text(_isSelf ? 'Me' : 'The representative'),
+                        ),
+                        const DropdownMenuItem(
+                          value: 'someone_else',
+                          child: Text('Someone else'),
+                        ),
+                      ],
+                      onChanged: (value) =>
+                          setState(() => _pickupBy = value ?? 'representative'),
                     ),
+                    if (_pickupBy == 'someone_else') ...[
+                      const SizedBox(height: 16),
+                      PersonNameFields(
+                        controllers: _pickupName,
+                        whose: "the pick-up person's",
+                        title: 'Person picking up the blood',
+                        keyPrefix: 'pickup',
+                        icon: Icons.person_pin_outlined,
+                        decoration: _inputDecoration,
+                      ),
+                      const SizedBox(height: 16),
+                      TextFormField(
+                        key: const ValueKey('pickupContactField'),
+                        controller: _pickupContactController,
+                        keyboardType: TextInputType.phone,
+                        decoration: _inputDecoration(
+                          'Pick-up Person Contact Number',
+                          Icons.phone_outlined,
+                        ),
+                        validator: (val) => val == null || val.trim().length < 7
+                            ? 'Enter a valid contact number'
+                            : null,
+                      ),
+                    ],
                   ],
                 ),
               ),

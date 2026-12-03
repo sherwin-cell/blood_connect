@@ -39,7 +39,14 @@ class _CaptureBackIdScreenState extends State<CaptureBackIdScreen>
 
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused) {
-      if (_cameraController != null) {
+      // On first use, controller.initialize() shows the camera permission
+      // dialog, which makes the app briefly inactive. Tearing the camera down
+      // here would start a second, overlapping initialization on resume and
+      // fail with "camera in use". Let the pending initialization finish; the
+      // check at the end of _initializeCamera handles a real backgrounding.
+      if (_isInitializing) return;
+      final controller = _cameraController;
+      if (controller != null && controller.value.isInitialized) {
         unawaited(_disposeCamera());
       }
       return;
@@ -87,8 +94,10 @@ class _CaptureBackIdScreenState extends State<CaptureBackIdScreen>
     }
   }
 
-  Future<void> _initializeCamera() async {
+  Future<void> _initializeCamera({bool isRetry = false}) async {
     if (!mounted || _isDisposingCamera || _isInitializing) return;
+
+    bool shouldRetry = false;
 
     final int generation = ++_initializationGeneration;
 
@@ -176,7 +185,13 @@ class _CaptureBackIdScreenState extends State<CaptureBackIdScreen>
       _cameraController = null;
       _shouldRenderPreview = false;
 
-      if (mounted) {
+      final bool permissionDenied =
+          e is CameraException && e.code.startsWith('CameraAccess');
+      if (!isRetry && !permissionDenied) {
+        // Transient first-open failures (camera still being released by
+        // the system) succeed on a second attempt; retry once silently.
+        shouldRetry = true;
+      } else if (mounted) {
         _showErrorSnackBar('Failed to initialize camera: $e');
       }
     } finally {
@@ -190,6 +205,23 @@ class _CaptureBackIdScreenState extends State<CaptureBackIdScreen>
               _cameraController!.value.isInitialized;
         });
       }
+    }
+
+    if (!mounted) return;
+
+    if (shouldRetry) {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      if (mounted && _cameraController == null) {
+        unawaited(_initializeCamera(isRetry: true));
+      }
+      return;
+    }
+
+    // The app was sent to the background while the camera was opening:
+    // release it now; didChangeAppLifecycleState reopens it on resume.
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused &&
+        _cameraController != null) {
+      unawaited(_disposeCamera());
     }
   }
 

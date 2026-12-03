@@ -57,15 +57,13 @@ class CancelBloodRequestScreen extends StatefulWidget {
   /// BR-... reference shown on the confirmation screen.
   final String reference;
 
-  /// Runs the Firestore cancellation (or, when [reviewReasons] is not
-  /// empty, sends the cancellation request) with the composed reason.
+  /// Sends the cancellation request to PRC with the composed reason. Every
+  /// cancellation is reviewed by PRC (W8, Official Workflow §2.3, §9).
   final Future<void> Function(String reason) cancel;
 
-  /// Why PRC must review this cancellation (X2). Empty: the request is
-  /// cancelled directly.
+  /// What PRC has already committed to the request (shown to the
+  /// requester). Empty when nothing is committed yet; PRC still reviews.
   final List<CancellationReviewReason> reviewReasons;
-
-  bool get needsReview => reviewReasons.isNotEmpty;
 
   /// Test hook; defaults to [backToActivity].
   final void Function(BuildContext context)? onBackToActivity;
@@ -130,7 +128,7 @@ class _CancelBloodRequestScreenState extends State<CancelBloodRequestScreen> {
           reason: reason == CancellationReasons.other ? 'Other' : reason,
           details: details.isEmpty ? null : details,
           cancelledOn: (widget.now ?? DateTime.now)(),
-          pendingReview: widget.needsReview,
+          pendingReview: true,
           onBackToActivity: widget.onBackToActivity,
         ),
       ),
@@ -182,12 +180,10 @@ class _CancelBloodRequestScreenState extends State<CancelBloodRequestScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          Text(
-            widget.needsReview
-                ? 'Request Cancellation'
-                : 'Cancel Blood Request',
+          const Text(
+            'Request Cancellation',
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 6),
           const Text(
@@ -195,10 +191,8 @@ class _CancelBloodRequestScreenState extends State<CancelBloodRequestScreen> {
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 14, color: Colors.black54),
           ),
-          if (widget.needsReview) ...[
-            const SizedBox(height: 16),
-            CancellationReviewNotice(reasons: widget.reviewReasons),
-          ],
+          const SizedBox(height: 16),
+          CancellationReviewNotice(reasons: widget.reviewReasons),
           const SizedBox(height: 20),
           RequestCardShell(
             padding: const EdgeInsets.fromLTRB(8, 14, 8, 8),
@@ -309,11 +303,9 @@ class _CancelBloodRequestScreenState extends State<CancelBloodRequestScreen> {
                         color: Colors.white,
                       ),
                     )
-                  : Text(
-                      widget.needsReview
-                          ? 'Send Cancellation Request'
-                          : 'Submit Cancellation',
-                      style: const TextStyle(
+                  : const Text(
+                      'Send Cancellation Request',
+                      style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
                       ),
@@ -326,8 +318,9 @@ class _CancelBloodRequestScreenState extends State<CancelBloodRequestScreen> {
   }
 }
 
-/// Why PRC must review the cancellation, shown before the requester sends
-/// it (Cancel Request screen) and on Request Details.
+/// PRC reviews every cancellation (W8). Shown before the requester sends it
+/// (Cancel Request screen) and on Request Details, with what PRC has
+/// already committed to the request, if anything.
 class CancellationReviewNotice extends StatelessWidget {
   const CancellationReviewNotice({super.key, required this.reasons});
 
@@ -353,19 +346,27 @@ class CancellationReviewNotice extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'PRC must review this cancellation',
+                  'PRC reviews every cancellation',
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                 ),
-                const SizedBox(height: 4),
-                for (final reason in reasons)
-                  Text(
-                    '• ${reason.label}',
-                    style: const TextStyle(fontSize: 13),
+                if (reasons.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  const Text(
+                    'PRC has already:',
+                    style: TextStyle(fontSize: 13),
                   ),
+                  for (final reason in reasons)
+                    Text(
+                      '• ${reason.label}',
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                ],
                 const SizedBox(height: 4),
                 const Text(
-                  "Your request stays open until PRC decides. You will be "
-                  "notified of PRC's decision.",
+                  'Your request shows "Cancellation Requested" while PRC '
+                  'reviews it, and donors cannot respond to it. It is '
+                  "cancelled only after PRC confirms. You will be notified "
+                  "of PRC's decision.",
                   style: TextStyle(fontSize: 13, color: Colors.black54),
                 ),
               ],
@@ -459,8 +460,8 @@ class RequestCancelledScreen extends StatelessWidget {
               Text(
                 pendingReview
                     ? 'PRC will review your cancellation request. Your blood '
-                          'request stays open until PRC decides, and you will '
-                          'be notified.'
+                          'request is cancelled only after PRC confirms, and '
+                          'you will be notified.'
                     : 'Your blood request has been successfully cancelled.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 14, color: Colors.black54),

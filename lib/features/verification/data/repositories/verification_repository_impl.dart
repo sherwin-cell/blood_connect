@@ -1,21 +1,90 @@
 import 'dart:io';
 
+import '../../../../core/constants/statuses.dart';
 import '../../../../core/services/firestore_service.dart';
+import '../../domain/entities/id_submission_failure.dart';
 import '../../domain/entities/request_id_verification_data.dart';
 import '../../domain/repositories/i_verification_repository.dart';
+import '../../domain/services/id_profile_matcher.dart';
 import '../../../../core/services/secure_upload_api.dart';
 import '../services/face_detector_service.dart';
+import '../services/face_verification_api.dart';
+import '../services/id_text_recognition_service.dart';
+
+/// Confirms a just-saved ID submission on the SERVER, retrying briefly.
+///
+/// The local view of the document (shared with any open listener) can still
+/// show the state from before the save for a moment, which used to fail an
+/// ID that had in fact been saved. Returns normally once the server has the
+/// complete submission; throws [IdSubmissionException] (notConfirmed) if it
+/// still does not after every try. Errors from the read itself propagate.
+Future<void> confirmSavedIdSubmission(
+  Future<String?> Function() readFromServer, {
+  List<Duration> retryDelays = const [
+    Duration(milliseconds: 300),
+    Duration(milliseconds: 700),
+  ],
+  Future<void> Function(Duration) wait = Future<void>.delayed,
+}) async {
+  for (var attempt = 0; ; attempt++) {
+    if (await readFromServer() == IdVerificationStatus.submitted) return;
+    if (attempt >= retryDelays.length) {
+      throw const IdSubmissionException(IdSubmissionFailure.notConfirmed);
+    }
+    await wait(retryDelays[attempt]);
+  }
+}
 
 class VerificationRepositoryImpl implements IVerificationRepository {
   final FaceDetectorService faceDetectorService;
   final SecureUploadApi secureUploadApi;
   final FirestoreService firestoreService;
 
+  /// Created on first use (ML Kit), or injected in tests.
+  IdTextRecognitionService? textRecognition;
+
+  /// Withdraws the saved ID through the backend.
+  final FaceVerificationApi faceVerificationApi;
+
   VerificationRepositoryImpl({
     required this.faceDetectorService,
     required this.secureUploadApi,
     required this.firestoreService,
-  });
+    this.textRecognition,
+    FaceVerificationApi? faceVerificationApi,
+  }) : faceVerificationApi = faceVerificationApi ?? FaceVerificationApi();
+
+  IdTextRecognitionService get _reader =>
+      textRecognition ??= IdTextRecognitionService();
+
+  @override
+  Future<IdProfileCheckResult> checkIdAgainstProfile({
+    required String userId,
+    required String frontIdPath,
+  }) async {
+    final profile = await firestoreService.getUserProfile(userId);
+    final lines = await _reader.readLines(File(frontIdPath));
+    return IdProfileMatcher.check(
+      fullName: profile?.fullName,
+      birthDate: profile?.birthDate,
+      idTextLines: lines,
+    );
+  }
+
+  /// The backend removes it (POST /api/verification/withdraw-id): the live
+  /// Firestore rules let only PRC admins delete an ID submission. Throws
+  /// [IdWithdrawException] with a message for the user when it could not.
+  @override
+  Future<void> withdrawIdSubmission(String userId) async {
+    final outcome = await faceVerificationApi.withdrawId();
+    if (outcome.code == FaceVerificationCode.idWithdrawn) return;
+    throw IdWithdrawException(
+      outcome.isServerProblem
+          ? 'Could not reach the server to remove your previous ID. '
+                'Check your connection and try again.'
+          : outcome.message,
+    );
+  }
 
   @override
   Future<bool> detectFace(File imageFile) async {
@@ -98,9 +167,8 @@ class VerificationRepositoryImpl implements IVerificationRepository {
 
       // An incomplete record should not be
       // silently replaced or treated as valid.
-      throw StateError(
-        'An incomplete ID submission already exists. '
-        'Please contact support.',
+      throw const IdSubmissionException(
+        IdSubmissionFailure.unfinishedEarlierUpload,
       );
     }
 
@@ -110,22 +178,21 @@ class VerificationRepositoryImpl implements IVerificationRepository {
     final backPath = data.backIdImage;
 
     if (frontPath == null || frontPath.trim().isEmpty) {
-      throw Exception('Front ID image is missing.');
+      throw const IdSubmissionException(IdSubmissionFailure.frontPhotoMissing);
     }
 
     if (backPath == null || backPath.trim().isEmpty) {
-      throw Exception('Back ID image is missing.');
+      throw const IdSubmissionException(IdSubmissionFailure.backPhotoMissing);
     }
 
     final frontFile = File(frontPath);
     final backFile = File(backPath);
 
-    if (!await frontFile.exists() || await frontFile.length() == 0) {
-      throw Exception('Front ID image is invalid.');
-    }
-
-    if (!await backFile.exists() || await backFile.length() == 0) {
-      throw Exception('Back ID image is invalid.');
+    if (!await frontFile.exists() ||
+        await frontFile.length() == 0 ||
+        !await backFile.exists() ||
+        await backFile.length() == 0) {
+      throw const IdSubmissionException(IdSubmissionFailure.photoUnusable);
     }
 
     // Step 3: Upload only for first-time users.
@@ -140,11 +207,28 @@ class VerificationRepositoryImpl implements IVerificationRepository {
     // FirestoreService must enforce
     // create-once behavior atomically.
 
-    return await firestoreService.saveIdVerificationSubmission(
+    final submissionId = await firestoreService.saveIdVerificationSubmission(
       userId: userId,
       frontUrl: uploadedUrls.frontUrl,
       backUrl: uploadedUrls.backUrl,
       data: data,
     );
+
+    // Step 5: Confirm on the server (not the local view) that the complete
+    // submission is there. Saving it is not identity approval.
+    await confirmSavedIdSubmission(
+      () => firestoreService.getIdVerificationStatus(userId, fromServer: true),
+    );
+    return submissionId;
   }
+}
+
+/// The saved ID could not be withdrawn; [message] is shown to the user.
+class IdWithdrawException implements Exception {
+  const IdWithdrawException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'IdWithdrawException: $message';
 }

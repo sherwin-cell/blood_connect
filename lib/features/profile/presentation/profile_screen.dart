@@ -302,7 +302,10 @@ class _HeaderCard extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            profile.memberCode,
+            profile.hasMemberId
+                ? 'Member ID: ${profile.memberId}'
+                : profile.memberIdLabel,
+            key: const ValueKey('profileMemberId'),
             style: const TextStyle(color: Colors.white70, fontSize: 13),
           ),
           const SizedBox(height: 10),

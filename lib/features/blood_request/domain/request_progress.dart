@@ -119,7 +119,9 @@ class RequestProgress {
   DateTime? get neededBy =>
       _date(data['neededByDate'] ?? data['requiredDate'] ?? data['neededBy']);
 
-  String get reference => historyReference('BR', id, createdAt);
+  /// BR-YYYY-NNNNNN (see [requestReference]).
+  String get reference =>
+      requestReference(id, createdAt, data['requestNumber']);
   String get bloodType => (_text('bloodType') ?? '—').toUpperCase();
 
   int get units {
@@ -128,14 +130,43 @@ class RequestProgress {
     return int.tryParse('$v') ?? 1;
   }
 
-  String get unitsText => unitsLabel(units);
+  /// False for requests submitted without units (app builds where the
+  /// requester did not enter them); PRC then sets them from the BRF.
+  bool get hasUnits =>
+      data['unitsRequired'] != null || data['unitsNeeded'] != null;
+
+  /// Units still needed: after a partial release on an open request, the
+  /// units not yet released, with what was released ("1 unit (1 of 2
+  /// released)"). Otherwise the units requested.
+  String get unitsText {
+    if (!hasUnits) return 'To be set by PRC';
+    final f = fulfillment;
+    if (f != null &&
+        f.released > 0 &&
+        f.remaining > 0 &&
+        RequestStatus.isInProgress(status)) {
+      return '${unitsLabel(f.remaining)} (${f.released} of $units released)';
+    }
+    return unitsLabel(units);
+  }
 
   String get hospital =>
       _text('hospitalName') ?? _text('hospital') ?? 'Not specified';
 
-  /// Requests do not store a separate location today; older ones may.
-  String get location =>
-      _text('hospitalAddress') ?? _text('hospitalLocation') ?? 'Not specified';
+  /// "Municipality, Sorsogon" from the hospital municipality (requests
+  /// since the Sorsogon municipality field); older ones may have neither.
+  String get location {
+    final municipality = _text('hospitalMunicipality');
+    if (municipality != null) {
+      return '$municipality, ${_text('hospitalProvince') ?? 'Sorsogon'}';
+    }
+    return _text('hospitalAddress') ??
+        _text('hospitalLocation') ??
+        'Not specified';
+  }
+
+  /// Required time "HH:mm", when the requester specified one.
+  String? get neededByTime => _text('neededByTime');
 
   /// Blood-Connect stores urgency as `urgency: 'Urgent' | 'Normal'`.
   bool get isUrgent => data['urgency'] == RequestUrgency.urgent;
@@ -148,11 +179,95 @@ class RequestProgress {
       _text('rejectionReason') ?? _text('adminNotes');
   String? get cancellationReason => _text('cancellationReason');
 
+  // --- Blood availability (Official Workflow §2.2) -------------------------
+
+  /// Units PRC reserved from its own stock for this request.
+  int get reservedUnits {
+    final stock = data['prcStock'];
+    final v = stock is Map ? stock['reservedUnits'] : null;
+    return v is num ? v.toInt() : 0;
+  }
+
+  int get _released => fulfillment?.released ?? 0;
+
+  /// Units not covered by PRC stock or releases: what donors would cover.
+  int get outstandingUnits =>
+      (units - reservedUnits - _released).clamp(0, units);
+
+  /// PRC authorized donor matching (§2.2 B). Requests approved before this
+  /// existed have no donorMatching and were open to donors (legacy).
+  bool get matchingAuthorized {
+    final m = data['donorMatching'];
+    if (m is! Map) return true;
+    return m['status']?.toString().trim().toLowerCase() == 'authorized';
+  }
+
+  bool get _isApprovedOpen =>
+      status == RequestStatus.approved || status == RequestStatus.active;
+
+  /// Approved and PRC's stock covers every unit still needed.
+  bool get coveredByPrcStock =>
+      _isApprovedOpen && reservedUnits > 0 && outstandingUnits == 0;
+
+  /// Approved, donors asked for the outstanding units.
+  bool get lookingForDonors =>
+      _isApprovedOpen && outstandingUnits > 0 && matchingAuthorized;
+
+  /// Units ready now plus released: the rest is still being arranged.
+  int get _unitsStillComing {
+    final p = pickup;
+    if (p == null) return 0;
+    return (units - _released - p.units).clamp(0, units);
+  }
+
+  /// Confirmed donors listed for the requester (Matched Donors, W21).
+  int get _confirmedDonors {
+    final list = data['matchedDonors'];
+    return list is List ? list.length : 0;
+  }
+
+  /// Units neither released nor ready now, while the request is still open
+  /// and some blood was already readied or released ("partial").
+  int get unitsStillToCome {
+    if (!RequestStatus.isInProgress(status) ||
+        status == RequestStatus.cancellationRequested) {
+      return 0;
+    }
+    final ready = pickup?.units ?? 0;
+    if (ready == 0 && _released == 0) return 0;
+    return (units - _released - ready).clamp(0, units);
+  }
+
+  /// The extra progress step for a partial ready / release: what the
+  /// requester can collect now and that the rest comes later.
+  ProgressStep? get remainingUnitsStep {
+    final rest = unitsStillToCome;
+    if (rest == 0) return null;
+    final restText = unitsLabel(rest);
+    final ready = pickup?.units ?? 0;
+    final now = ready > 0
+        ? 'You can pick up ${unitsLabel(ready)} now. '
+        : '${releasedText![0].toUpperCase()}${releasedText!.substring(1)}. ';
+    final later = _confirmedDonors > 0 || status == RequestStatus.matched
+        ? 'A donor was confirmed for the other $restText; you will be '
+              'notified when it is ready for pickup.'
+        : matchingAuthorized && outstandingUnits > 0
+        ? 'The other $restText will come from a donor. You will be notified '
+              'when PRC approves a donor and the blood is ready for pickup.'
+        : 'PRC is arranging the other $restText. You will be notified when '
+              'it is ready for pickup.';
+    return ProgressStep(
+      'Remaining $restText',
+      '$now$later',
+      ProgressStepState.active,
+    );
+  }
+
   bool get canCancel => RequestStatus.canBeCancelled(status);
   bool get isRejected => status == RequestStatus.rejected;
 
-  /// Cancellation (X2): why PRC must review it (empty = direct), the
-  /// request waiting for PRC, and PRC's latest decline.
+  /// Cancellation (W8): what PRC has already committed (shown while asking),
+  /// the request waiting for PRC, and PRC's latest decline.
   List<CancellationReviewReason> get cancellationReviewReasons =>
       RequestCancellation.reviewReasons(data);
   CancellationRequest? get pendingCancellation =>
@@ -170,10 +285,17 @@ class RequestProgress {
 
   String get _statusChipLabel => switch (status) {
     RequestStatus.pending => 'Under Review',
-    RequestStatus.approved || RequestStatus.active => 'Finding Donors',
-    RequestStatus.matched => 'Donor Matched',
+    RequestStatus.approved || RequestStatus.active =>
+      coveredByPrcStock
+          ? 'Blood Reserved at PRC'
+          : lookingForDonors
+          ? 'Finding Donors'
+          : 'Approved',
+    // "matched" is not a workflow status: confirmed donors cover the units.
+    RequestStatus.matched => 'Donors Confirmed',
     RequestStatus.readyForPickup =>
       isPickupOverdue ? 'Pickup Time Passed' : 'Ready for Pickup',
+    RequestStatus.cancellationRequested => 'Cancellation Requested',
     RequestStatus.fulfilled =>
       isClosedShort ? fulfillment!.closingLabel : 'Fulfilled',
     RequestStatus.rejected => 'Not Approved',
@@ -187,6 +309,7 @@ class RequestProgress {
 
   ProgressTone get _statusTone => switch (status) {
     RequestStatus.pending => ProgressTone.amber,
+    RequestStatus.cancellationRequested => ProgressTone.amber,
     RequestStatus.approved || RequestStatus.active => ProgressTone.blue,
     RequestStatus.readyForPickup =>
       isPickupOverdue ? ProgressTone.amber : ProgressTone.green,
@@ -203,10 +326,16 @@ class RequestProgress {
 
   String get _statusCalloutTitle => switch (status) {
     RequestStatus.pending => 'Checking Blood Availability',
-    RequestStatus.approved || RequestStatus.active => 'Looking for Donors',
-    RequestStatus.matched => 'Donor Confirmed',
+    RequestStatus.approved || RequestStatus.active =>
+      coveredByPrcStock
+          ? 'Blood Reserved at PRC'
+          : lookingForDonors
+          ? 'Looking for Donors'
+          : 'Request Approved',
+    RequestStatus.matched => 'Donors Confirmed',
     RequestStatus.readyForPickup =>
       isPickupOverdue ? 'Pickup Time Has Passed' : 'Blood Ready for Pickup',
+    RequestStatus.cancellationRequested => 'Cancellation Requested',
     RequestStatus.fulfilled =>
       isClosedShort ? fulfillment!.closingLabel : 'Request Fulfilled',
     RequestStatus.rejected => 'Request Not Approved',
@@ -217,8 +346,9 @@ class RequestProgress {
 
   String get calloutMessage {
     if (pendingCancellation != null) {
-      return '$prc is reviewing your cancellation request. Your request '
-          'stays open until PRC decides, and you will be notified.';
+      return '$prc is reviewing your cancellation request. Donors cannot '
+          'respond to your request while PRC reviews it. Your request is '
+          'cancelled only after PRC confirms, and you will be notified.';
     }
     if (cancellationApprovedByPrc) {
       final base = cancellationReason == null
@@ -252,20 +382,43 @@ class RequestProgress {
         ? ''
         : ' Pick up by ${formatDeadline(p.deadline!)}.';
     final instructions = p.instructions.isEmpty ? '' : ' ${p.instructions}';
-    return '$units ready at $prc.$deadline$instructions$released';
+    final coming = _unitsStillComing;
+    final rest = coming == 0
+        ? ''
+        : ' The other ${unitsLabel(coming)} ${coming == 1 ? 'is' : 'are'} '
+              'still being arranged; you will be notified when ready.';
+    return '$units ready at $prc.$deadline$rest$instructions$released';
+  }
+
+  String get _approvedMessage {
+    final stock = reservedUnits > 0
+        ? '$prc reserved ${unitsLabel(reservedUnits)} from its blood stock'
+        : null;
+    if (coveredByPrcStock) {
+      return '$stock for your request. Wait for the Ready for Pickup notice '
+          'before going to PRC.';
+    }
+    if (lookingForDonors) {
+      final donors =
+          'asked donors with a matching blood type for '
+          '${unitsLabel(outstandingUnits)}';
+      return '${stock == null ? '$prc approved your request and $donors' : '$stock and $donors'}. '
+          'You will be notified when the blood is ready for pickup.';
+    }
+    return '$prc approved your request and is checking its blood stock. If '
+        'PRC needs donors, it asks donors with a matching blood type. You '
+        'will be notified.';
   }
 
   String get _statusCalloutMessage => switch (status) {
     RequestStatus.pending =>
       '$prc is reviewing your request and checking the blood bank for '
           'available units. You will be notified of the result.',
-    RequestStatus.approved || RequestStatus.active =>
-      '$prc approved your request and opened it to donors with a matching '
-          'blood type. You will be notified when PRC confirms a donor.',
+    RequestStatus.approved || RequestStatus.active => _approvedMessage,
     RequestStatus.matched =>
-      '$prc has confirmed a donor for your request and will coordinate the '
-          'blood release. PRC marks the request fulfilled once blood is '
-          'released.',
+      '$prc has confirmed donors for the units still needed and will '
+          'coordinate the blood release. Wait for the Ready for Pickup notice '
+          'before going to PRC.',
     RequestStatus.readyForPickup => _readyMessage,
     RequestStatus.fulfilled =>
       isPartiallyFulfilled
@@ -285,7 +438,7 @@ class RequestProgress {
           ? 'This request was cancelled.'
           : 'This request was cancelled: $cancellationReason',
     RequestStatus.expired =>
-      'This request closed after its needed-by date or after 7 days. '
+      'This request was closed as expired under an earlier system rule. '
           'Submit a new request if blood is still needed.',
     _ => 'Status: ${RequestStatus.label(status)}',
   };
@@ -345,11 +498,17 @@ class RequestProgress {
         stateOf(1),
       ),
       ProgressStep(
-        'Donor Matching (if needed)',
-        'If blood is not available, PRC finds a matching donor.',
+        'Blood Availability',
+        coveredByPrcStock
+            ? 'PRC reserved the blood from its stock.'
+            : lookingForDonors
+            ? 'PRC asked matching donors for ${unitsLabel(outstandingUnits)}.'
+            : 'PRC uses its blood stock first and asks donors only if needed.',
         stateOf(2),
       ),
       ProgressStep('Ready for Pickup', _readyStepSubtitle, stateOf(3)),
+      // Some units ready or released, others still to come.
+      ?remainingUnitsStep,
       ProgressStep(
         isClosedShort ? fulfillment!.closingLabel : 'Request Fulfilled',
         isClosedShort

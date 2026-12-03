@@ -69,6 +69,7 @@ class BloodConnectApp extends StatelessWidget {
               faceDetectorService: faceDetector,
               secureUploadApi: secureUploads,
               firestoreService: firestore,
+              faceVerificationApi: context.read<FaceVerificationApi>(),
             );
           },
         ),

@@ -104,11 +104,11 @@ const helpSections = <HelpSection>[
           'assign the code shortly.',
     ),
     HelpTopic(
-      'Why did my request expire?',
-      'Open requests close automatically when their needed-by date has '
-          'passed or 7 days after they were created, whichever comes first. '
-          'You will get a notification; submit a new request if blood is '
-          'still needed.',
+      'What if my needed-by date passes?',
+      'Your request does not close by itself. It stays open until PRC '
+          'confirms it as fulfilled, or until you send a cancellation '
+          'request and PRC confirms it. If you no longer need the blood, '
+          'cancel the request from its details screen.',
     ),
     HelpTopic(
       'Where can I see my old requests?',

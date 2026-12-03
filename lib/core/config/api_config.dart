@@ -1,13 +1,30 @@
+import 'package:flutter/foundation.dart';
+
 /// Blood-Connect backend (blood_connect_backend) location.
 ///
-/// Set at build/run time, never hard-coded:
+/// Debug/profile builds default to [localBackend], so a plain `flutter run`
+/// works on a USB-connected phone after forwarding the port once per
+/// connection:
+///
+///     adb reverse tcp:8000 tcp:8000
+///     flutter run
+///
+/// (127.0.0.1 on the phone is then the PC's backend, over the cable; this
+/// also works when the router keeps the phone and PC apart on Wi-Fi.)
+/// Override it when needed, e.g. on the Android emulator or over Wi-Fi:
 ///
 ///     flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000
 ///
-/// (10.0.2.2 is the host machine from the Android emulator; use your PC's
-/// LAN address on a real phone, or the deployed HTTPS URL in release builds.)
+/// Release builds have no default: pass the deployed HTTPS URL.
 abstract final class ApiConfig {
-  static const String baseUrl = String.fromEnvironment('API_BASE_URL');
+  /// The PC's backend through `adb reverse` (debug and profile builds only).
+  static const String localBackend = 'http://127.0.0.1:8000';
+
+  static const String _fromBuild = String.fromEnvironment('API_BASE_URL');
+
+  static const String baseUrl = _fromBuild != ''
+      ? _fromBuild
+      : (kReleaseMode ? '' : localBackend);
 
   static bool get isConfigured => baseUrl.trim().isNotEmpty;
 

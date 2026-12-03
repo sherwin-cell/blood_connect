@@ -36,10 +36,10 @@ class VerificationGate {
 
     _showLoading(context);
     UserProfile? current = profile;
-    bool hasIdOnFile = false;
+    var idOnFile = IdOnFile.unknown;
     try {
       current ??= await firestore!.getUserProfile(userId);
-      hasIdOnFile = await IdentityVerificationFlow.hasIdOnFile(
+      idOnFile = await IdentityVerificationFlow.checkIdOnFile(
         repository,
         userId,
       );
@@ -48,6 +48,18 @@ class VerificationGate {
     }
     if (!context.mounted) return;
     Navigator.of(context).pop(); // loading
+
+    // The saved ID could not be checked: say so, and never offer an upload
+    // that could replace an ID already on file.
+    if (idOnFile == IdOnFile.unknown) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(IdentityVerificationFlow.cannotCheckIdMessage),
+        ),
+      );
+      return;
+    }
+    final hasIdOnFile = idOnFile == IdOnFile.saved;
 
     // 1. Face verification (ID first when there is none on file).
     if (current?.faceVerified != true) {

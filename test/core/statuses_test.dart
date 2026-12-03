@@ -159,4 +159,49 @@ void main() {
       );
     });
   });
+
+  group('DonorEligibility.matchingBlockReason', () {
+    Map<String, dynamic> donor() => {
+      'donorStatus': 'approved',
+      'isDonor': true,
+      // Just donated: resting, so not available to donate again yet.
+      'isAvailableForDonation': false,
+      'nextEligibleDonationDate': '2099-01-01',
+    };
+
+    test('a donor resting after donating can open Blood Requests', () {
+      expect(DonorEligibility.matchingBlockReason(donor()), isNull);
+    });
+
+    test('not approved, withdrawn, paused or stopping is blocked', () {
+      expect(
+        DonorEligibility.matchingBlockReason({
+          ...donor(),
+          'donorStatus': 'pending',
+        }),
+        isNotNull,
+      );
+      expect(
+        DonorEligibility.matchingBlockReason({
+          ...donor(),
+          'donorActivationStatus': 'withdrawn',
+        }),
+        isNotNull,
+      );
+      expect(
+        DonorEligibility.matchingBlockReason({
+          ...donor(),
+          'donorPause': {'paused': true},
+        }),
+        isNotNull,
+      );
+      expect(
+        DonorEligibility.matchingBlockReason({
+          ...donor(),
+          'withdrawalRequest': {'status': 'pending'},
+        }),
+        isNotNull,
+      );
+    });
+  });
 }

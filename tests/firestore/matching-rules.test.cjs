@@ -179,9 +179,11 @@ async function main() {
     // Offers
     // ---------------------------------------------------------------
     await seed();
-    await test("Matching approved donor can offer",
+    // Donation-first matching (owner decision 2026-12-03): offers are created only by
+    // blood_connect_backend (POST /api/donations/respond); no client may create one.
+    await test("Even a matching approved donor cannot create an offer (backend only)",
       () => addDoc(collection(db(donor), "blood_requests", requestId, "offers"),
-        offer(donor, "A+")), true);
+        offer(donor, "A+")), false);
     // ---------------------------------------------------------------
     // Donor eligibility on offers (R4): same test as the app's
     // DonorEligibility and the backend's is_donor_eligible.
@@ -215,11 +217,11 @@ async function main() {
 
     await seed();
     await setDonor({ nextEligibleDonationDate: phDate(0) });
-    await test("Donor can offer on their next eligible date (PH time)", tryOffer, true);
+    await test("Donor cannot create an offer on their next eligible date either (backend only)", tryOffer, false);
 
     await seed();
     await setDonor({ nextEligibleDonationDate: "2020-01-15" });
-    await test("Donor can offer after their next eligible date", tryOffer, true);
+    await test("Donor cannot create an offer after their next eligible date either (backend only)", tryOffer, false);
 
     // Fail closed: anything but a real, reached YYYY-MM-DD date denies.
     await seed();
@@ -260,13 +262,34 @@ async function main() {
       () => addDoc(collection(db(requester), "blood_requests", requestId, "offers"),
         offer(requester, "A+")), false);
     await seed();
-    await test("Requester can read offers on their request",
+    // W21 (Official Workflow §4.6, §9): requesters never read offers; they
+    // see the anonymised matchedDonors the backend keeps on the request.
+    await test("Requester cannot list offers on their request",
       () => getDocs(collection(db(requester), "blood_requests", requestId, "offers")),
-      true);
+      false);
+    await test("Requester cannot read a single offer on their request",
+      () => getDoc(doc(db(requester), "blood_requests", requestId, "offers", offerId)),
+      false);
+    await test("Donor reads their own offer",
+      () => getDoc(doc(db(donor), "blood_requests", requestId, "offers", offerId)), true);
+    await test("Another donor cannot read that offer",
+      () => getDoc(doc(db(otherDonor), "blood_requests", requestId, "offers", offerId)), false);
+    await test("Admin lists offers",
+      () => getDocs(collection(db(admin), "blood_requests", requestId, "offers")), true);
+    await test("Requester reads matchedDonors on their own request",
+      () => getDoc(doc(db(requester), "blood_requests", requestId)), true);
+    await test("A donor cannot read the requester's blood request",
+      () => getDoc(doc(db(donor), "blood_requests", requestId)), false);
+    await test("Requester cannot set matchedDonors",
+      () => updateDoc(doc(db(requester), "blood_requests", requestId),
+        { matchedDonors: [{ code: "DNR-0001", bloodType: "A+", status: "matched" }] }), false);
+    await test("Requester cannot set pendingDonorResponses",
+      () => updateDoc(doc(db(requester), "blood_requests", requestId),
+        { pendingDonorResponses: 3 }), false);
 
     // ---------------------------------------------------------------
-    // Donor anonymity: offers are readable by the requester, so they
-    // must never carry the donor's name or contact (R1).
+    // Donor anonymity: offers must never carry the donor's name or
+    // contact (R1).
     // ---------------------------------------------------------------
     await seed();
     await test("A donor cannot put their name on a new offer",

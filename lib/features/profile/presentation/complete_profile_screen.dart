@@ -6,6 +6,7 @@ import '../../../core/theme/app_theme.dart';
 import '../data/profile_service.dart';
 import '../domain/birthday.dart';
 import '../domain/sorsogon_locations.dart';
+import '../../../core/widgets/date_pickers.dart';
 
 class CompleteProfileScreen extends StatefulWidget {
   const CompleteProfileScreen({super.key});
@@ -87,30 +88,11 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
       initialDate = DateTime.now().subtract(const Duration(days: 6570));
     }
 
-    final DateTime? picked = await showDatePicker(
-      context: context,
+    final DateTime? picked = await showBirthdayPicker(
+      context,
       initialDate: initialDate,
       firstDate: Birthday.firstDate,
       lastDate: DateTime.now(),
-
-      // Calendar only — removes the text/pencil entry mode
-      initialEntryMode: DatePickerEntryMode.calendarOnly,
-
-      helpText: 'SELECT DATE OF BIRTH',
-
-      builder: (context, child) {
-        return Theme(
-          data: ThemeData.light().copyWith(
-            colorScheme: const ColorScheme.light(
-              primary: AppColors.primaryRed,
-              onPrimary: Colors.white,
-              surface: Colors.white,
-              onSurface: Colors.black,
-            ),
-          ),
-          child: child!,
-        );
-      },
     );
     if (picked != null) {
       setState(() {

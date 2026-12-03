@@ -171,8 +171,11 @@ class RequestInfoRows extends StatelessWidget {
     ('Blood Type Needed', _value(p.bloodType)),
     ('Units Needed', _value(p.unitsText)),
     ('Hospital', _value(p.hospital)),
-    ('Location', _value(p.location)),
+    // Requests no longer store a separate location (the hospital field
+    // holds it); older ones may.
+    if (p.location != 'Not specified') ('Location', _value(p.location)),
     ('Date Needed', _value(formatRequestDate(p.neededBy))),
+    if (p.neededByTime != null) ('Time Needed', _value(p.neededByTime!)),
     (
       'Urgency Level',
       p.isUrgent

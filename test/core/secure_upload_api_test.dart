@@ -7,13 +7,13 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
-  late File pdf;
+  late File photo;
 
   setUp(() {
     final dir = Directory.systemTemp.createTempSync('secure_upload_test_');
     addTearDown(() => dir.deleteSync(recursive: true));
-    pdf = File('${dir.path}/form.pdf')
-      ..writeAsBytesSync(utf8.encode('%PDF-1.4'));
+    photo = File('${dir.path}/form.jpg')
+      ..writeAsBytesSync([0xFF, 0xD8, 0xFF, 0xE0, 0x00]);
   });
 
   SecureUploadApi api(
@@ -34,7 +34,7 @@ void main() {
         return http.Response(
           jsonEncode({
             'code': 'uploaded',
-            'ref': 'secure://raw/f/u1/brf/a.pdf',
+            'ref': 'secure://image/f/u1/brf/a.jpg',
           }),
           200,
         );
@@ -42,11 +42,16 @@ void main() {
 
       final ref = await api(
         client,
-      ).upload(pdf, SecureUploadKind.bloodRequestForm);
+      ).upload(photo, SecureUploadKind.bloodRequestForm);
 
-      expect(ref, 'secure://raw/f/u1/brf/a.pdf');
+      expect(ref, 'secure://image/f/u1/brf/a.jpg');
       expect(seen.url.toString(), 'http://api.test/api/files/brf');
       expect(seen.headers['Authorization'], 'Bearer token-1');
+      // The Blood Request Form is sent as a photo, not a PDF.
+      expect(
+        latin1.decode((seen as http.Request).bodyBytes),
+        contains('content-type: image/jpeg'),
+      );
     },
   );
 
@@ -55,17 +60,21 @@ void main() {
       (_) async => http.Response(
         jsonEncode({
           'code': 'invalid_file_type',
-          'message': 'The file must be a PDF.',
+          'message': 'The file must be a JPEG or PNG photo.',
         }),
         400,
       ),
     );
 
     expect(
-      () => api(client).upload(pdf, SecureUploadKind.bloodRequestForm),
+      () => api(client).upload(photo, SecureUploadKind.bloodRequestForm),
       throwsA(
         isA<SecureUploadException>()
-            .having((e) => e.message, 'message', 'The file must be a PDF.')
+            .having(
+              (e) => e.message,
+              'message',
+              'The file must be a JPEG or PNG photo.',
+            )
             .having((e) => e.statusCode, 'statusCode', 400),
       ),
     );
@@ -74,13 +83,13 @@ void main() {
   test('rejects a success response without a secure:// ref', () async {
     final client = MockClient(
       (_) async => http.Response(
-        jsonEncode({'ref': 'https://public.example/x.pdf'}),
+        jsonEncode({'ref': 'https://public.example/x.jpg'}),
         200,
       ),
     );
 
     expect(
-      () => api(client).upload(pdf, SecureUploadKind.bloodRequestForm),
+      () => api(client).upload(photo, SecureUploadKind.bloodRequestForm),
       throwsA(isA<SecureUploadException>()),
     );
   });
@@ -89,7 +98,7 @@ void main() {
     final client = MockClient((_) async => fail('must not call the network'));
 
     expect(
-      () => api(client, baseUrl: '').upload(pdf, SecureUploadKind.idFront),
+      () => api(client, baseUrl: '').upload(photo, SecureUploadKind.idFront),
       throwsA(
         isA<SecureUploadException>().having(
           (e) => e.message,

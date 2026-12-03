@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 import '../../../core/services/firestore_service.dart';
+import '../../../core/services/member_id_service.dart';
 
 class AuthService {
   // Resolved on first use, so screens holding an AuthService (or a test
@@ -170,6 +173,8 @@ class AuthService {
           fullname: user.displayName,
           email: user.email ?? googleUser.email,
         );
+        // Returns the existing Member ID for returning users; not awaited.
+        unawaited(MemberIdService.instance.ensureAssigned(user.uid));
       }
 
       return userCredential;

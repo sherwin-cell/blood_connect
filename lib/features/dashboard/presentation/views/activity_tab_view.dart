@@ -14,6 +14,7 @@ import '../../../donor/presentation/screens/my_donor_application_screen.dart';
 import '../../../requests/presentation/request_rejection_screen.dart';
 import '../../../verification/presentation/verification_gate.dart';
 import '../widgets/my_offers_section.dart';
+import '../../../blood_request/presentation/widgets/pickup_countdown_card.dart';
 
 enum ActivitySection { bloodRequest, donation }
 
@@ -170,7 +171,7 @@ class _ActivityViewState extends State<ActivityView> {
                   const _Note(
                     icon: Icons.history,
                     text:
-                        'Fulfilled, cancelled and expired requests move to '
+                        'Fulfilled and cancelled requests move to '
                         'the History tab.',
                   ),
                 ],
@@ -281,6 +282,10 @@ class ActivityRequestCard extends StatelessWidget {
                 const RequestSectionTitle('Request Information'),
                 RequestInfoRows(rows: RequestInfoRows.basic(p)),
                 const SizedBox(height: 12),
+                if (p.pickup?.deadline != null) ...[
+                  PickupCountdownCard(p),
+                  const SizedBox(height: 12),
+                ],
                 RequestStatusCallout(p),
                 const SizedBox(height: 16),
                 const RequestSectionTitle('Request Progress'),
@@ -400,7 +405,8 @@ class _DonationActivityState extends State<_DonationActivity> {
             }
             final data = doc.data() ?? {};
             final status =
-                (data['donorStatus'] as String? ??
+                (data['applicationStatus'] as String? ??
+                        data['donorStatus'] as String? ??
                         data['status'] as String? ??
                         DonorStatus.pending)
                     .toLowerCase();
@@ -436,6 +442,7 @@ class _DonorApplicationTile extends StatelessWidget {
   Color get _statusColor => switch (status) {
     DonorStatus.approved => Colors.green,
     DonorStatus.rejected => AppColors.primaryRed,
+    DonorStatus.cancelled => Colors.grey,
     _ => Colors.orange,
   };
 
@@ -448,10 +455,10 @@ class _DonorApplicationTile extends StatelessWidget {
         subtitle: Text(
           status == DonorStatus.rejected && (rejectionReason ?? '').isNotEmpty
               ? 'Rejected — tap to view reason'
-              : 'Status: $status · tap to view your application',
+              : 'Status: ${DonorStatus.label(status)} · tap to view your application',
         ),
         trailing: Text(
-          status,
+          DonorStatus.label(status),
           style: TextStyle(color: _statusColor, fontWeight: FontWeight.bold),
         ),
         onTap: status == DonorStatus.rejected

@@ -76,7 +76,22 @@ class _SelfieScreenState extends State<SelfieScreen>
     }
 
     final repository = context.read<IVerificationRepository>();
-    if (!await IdentityVerificationFlow.hasIdOnFile(repository, user.uid)) {
+    final onFile = await IdentityVerificationFlow.checkIdOnFile(
+      repository,
+      user.uid,
+    );
+    if (onFile == IdOnFile.unknown) {
+      // Could not check: do not start another upload.
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(IdentityVerificationFlow.cannotCheckIdMessage),
+        ),
+      );
+      Navigator.of(context).pop();
+      return;
+    }
+    if (onFile == IdOnFile.none) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -400,26 +415,11 @@ class _SelfieScreenState extends State<SelfieScreen>
       // PROCESS SELFIE
       // ----------------------------------------------------------
 
-      final bool hasFace = await provider.processSelfie(_capturedSelfie!);
+      // A photo with no face still goes to the backend, which counts it as a
+      // failed attempt and tells the user. processSelfie only records the path.
+      await provider.processSelfie(_capturedSelfie!);
 
       if (!mounted) {
-        return;
-      }
-
-      if (!hasFace) {
-        setState(() {
-          _isProcessingPhoto = false;
-        });
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No valid face detected in photo. Please retake.'),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
-
-        await _onRetakePressed();
-
         return;
       }
 

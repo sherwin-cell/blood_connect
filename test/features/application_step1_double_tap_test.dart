@@ -35,7 +35,8 @@ void main() {
     await tester.ensureVisible(field);
     await tester.tap(field);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('OK'));
+    // Shared birthday wheels (core/widgets/date_pickers.dart).
+    await tester.tap(find.byKey(const ValueKey('datePickerConfirm')));
     await tester.pumpAndSettle();
   }
 
@@ -69,23 +70,26 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // Patient's full name in one box: First Middle (optional) Last.
       await tester.enterText(
-        find.widgetWithText(
-          TextFormField,
-          'Patient Name (Surname, First, Middle)',
-        ),
-        'DELA CRUZ, JUAN',
+        find.byKey(const ValueKey('patientFullNameField')),
+        'JUAN DELA CRUZ',
       );
-      await pickDropdown(tester, 'Relationship to Patient', 'Self');
+      await pickDropdown(
+        tester,
+        'Who is the patient?',
+        'Me (I am the patient)',
+      );
       await pickBirthday(tester, 'Birthday (YYYY-MM-DD)');
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Contact Number'),
-        '09123456789',
+      // Self: the patient is also the representative, so no separate name.
+      expect(
+        find.byKey(const ValueKey('selfRepresentativeNote')),
+        findsOneWidget,
       );
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Name of Relative / Contact Person'),
-        'MARIA DELA CRUZ',
-      );
+      expect(find.byKey(const ValueKey('relativeFullNameField')), findsNothing);
+      final contact = find.byKey(const ValueKey('representativeContactField'));
+      await tester.ensureVisible(contact);
+      await tester.enterText(contact, '09123456789');
 
       await doubleTapNext(tester, const ValueKey('requestStep1Next'));
 
@@ -109,8 +113,67 @@ void main() {
         find.byType(PostRequestStep2Screen, skipOffstage: false),
         findsOneWidget,
       );
+      // The name goes on as typed, "First Middle Last" (not split).
+      final step2 = tester.widget<PostRequestStep2Screen>(
+        find.byType(PostRequestStep2Screen, skipOffstage: false),
+      );
+      expect(step2.patientName, 'JUAN DELA CRUZ');
+      expect(step2.relationship, 'Self');
+      expect(step2.relativeName, 'JUAN DELA CRUZ');
+      expect(step2.bloodPickup['by'], 'representative');
+      expect(step2.bloodPickup['name'], 'JUAN DELA CRUZ');
+      expect(step2.bloodPickup['contactNumber'], '09123456789');
+      expect(step2.patientNameParts, isEmpty);
     },
   );
+
+  testWidgets('Request form: someone else is the representative and picks up', (
+    tester,
+  ) async {
+    bigScreen(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PostRequestStep1Screen(
+          currentUid: () => 'u1',
+          fetchBirthday: (_) async => DateTime(1990, 1, 1),
+          saveBirthdayIfMissing: (uid, date) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> type(String key, String value) async {
+      final field = find.byKey(ValueKey(key));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, value);
+    }
+
+    await pickDropdown(tester, 'Who is the patient?', 'My family member');
+    await type('patientFullNameField', 'LOLA REYES');
+    await pickBirthday(tester, 'Birthday (YYYY-MM-DD)');
+    await type('relativeFullNameField', 'ANA CRUZ REYES');
+    await type('representativeContactField', '09170000001');
+    await pickDropdown(tester, 'Who will pick up the blood?', 'Someone else');
+    await type('pickupFullNameField', 'PEDRO SANTOS');
+    await type('pickupContactField', '09170000002');
+
+    final next = find.byKey(const ValueKey('requestStep1Next'));
+    await tester.ensureVisible(next);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+
+    final step2 = tester.widget<PostRequestStep2Screen>(
+      find.byType(PostRequestStep2Screen, skipOffstage: false),
+    );
+    expect(step2.patientName, 'LOLA REYES');
+    expect(step2.relativeName, 'ANA CRUZ REYES');
+    expect(step2.relationship, 'Family Member');
+    expect(step2.bloodPickup, {
+      'by': 'someone_else',
+      'name': 'PEDRO SANTOS',
+      'contactNumber': '09170000002',
+    });
+  });
 
   testWidgets('Donor form: double tap on Next saves once, opens step 2 once', (
     tester,

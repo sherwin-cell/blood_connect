@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../domain/entities/request_id_verification_data.dart';
 import '../provider/request_id_verification_provider.dart';
 import '../widgets/id_camera_overlay.dart';
+import '../widgets/id_photo_face_check.dart';
 import 'capture_back_id_screen.dart';
 
 class CaptureIdScreen extends StatefulWidget {
@@ -24,6 +25,8 @@ class _CaptureIdScreenState extends State<CaptureIdScreen>
   bool _isDisposingCamera = false;
   bool _shouldRenderPreview = true;
   int _initializationGeneration = 0;
+  // Consecutive photos the on-device check found no face on.
+  int _noFaceStreak = 0;
 
   @override
   void initState() {
@@ -38,7 +41,14 @@ class _CaptureIdScreenState extends State<CaptureIdScreen>
 
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused) {
-      if (_cameraController != null) {
+      // On first use, controller.initialize() shows the camera permission
+      // dialog, which makes the app briefly inactive. Tearing the camera down
+      // here would start a second, overlapping initialization on resume and
+      // fail with "camera in use". Let the pending initialization finish; the
+      // check at the end of _initializeCamera handles a real backgrounding.
+      if (_isInitializing) return;
+      final controller = _cameraController;
+      if (controller != null && controller.value.isInitialized) {
         unawaited(_disposeCamera());
       }
       return;
@@ -85,8 +95,10 @@ class _CaptureIdScreenState extends State<CaptureIdScreen>
     }
   }
 
-  Future<void> _initializeCamera() async {
+  Future<void> _initializeCamera({bool isRetry = false}) async {
     if (!mounted || _isDisposingCamera || _isInitializing) return;
+
+    bool shouldRetry = false;
 
     final int generation = ++_initializationGeneration;
     if (mounted) {
@@ -112,7 +124,10 @@ class _CaptureIdScreenState extends State<CaptureIdScreen>
 
       final controller = CameraController(
         cameraDescription,
-        ResolutionPreset.high,
+        // 1080p: the date of birth and ID number are small print. At 720p
+        // (ResolutionPreset.high) the backend could read the name but not
+        // the date of birth or number on a real driver's license.
+        ResolutionPreset.veryHigh,
         enableAudio: false,
       );
 
@@ -162,7 +177,13 @@ class _CaptureIdScreenState extends State<CaptureIdScreen>
     } catch (e) {
       _cameraController = null;
       _shouldRenderPreview = false;
-      if (mounted) {
+      final bool permissionDenied =
+          e is CameraException && e.code.startsWith('CameraAccess');
+      if (!isRetry && !permissionDenied) {
+        // Transient first-open failures (camera still being released by
+        // the system) succeed on a second attempt; retry once silently.
+        shouldRetry = true;
+      } else if (mounted) {
         _showErrorSnackBar('Failed to initialize camera: $e');
       }
     } finally {
@@ -176,6 +197,23 @@ class _CaptureIdScreenState extends State<CaptureIdScreen>
               _cameraController!.value.isInitialized;
         });
       }
+    }
+
+    if (!mounted) return;
+
+    if (shouldRetry) {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      if (mounted && _cameraController == null) {
+        unawaited(_initializeCamera(isRetry: true));
+      }
+      return;
+    }
+
+    // The app was sent to the background while the camera was opening:
+    // release it now; didChangeAppLifecycleState reopens it on resume.
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused &&
+        _cameraController != null) {
+      unawaited(_disposeCamera());
     }
   }
 
@@ -208,6 +246,25 @@ class _CaptureIdScreenState extends State<CaptureIdScreen>
         context,
         listen: false,
       );
+
+      // Convenience only: warn early when the device finds no face on the
+      // ID. The backend checks every photo regardless (no_face_in_id).
+      final faceResult = await checkIdPhotoFace(
+        provider.repository.detectFace,
+        imageFile,
+      );
+      if (!mounted) return;
+      if (faceResult == IdPhotoFaceResult.noFace) {
+        _noFaceStreak++;
+        final useAnyway = await confirmIdPhotoFace(
+          context,
+          faceResult,
+          allowUseAnyway: _noFaceStreak >= 2,
+        );
+        if (!mounted || !useAnyway) return; // stay on the camera to retake
+      } else {
+        _noFaceStreak = 0;
+      }
 
       final bool success = await provider.processIdCard(imageFile);
 
@@ -294,9 +351,19 @@ class _CaptureIdScreenState extends State<CaptureIdScreen>
   @override
   Widget build(BuildContext context) {
     if (_isInitializing || _isDisposingCamera || !_shouldRenderPreview) {
+      // The guidance is shown while the camera opens, too.
       return const Scaffold(
         backgroundColor: Colors.black,
-        body: Center(child: CircularProgressIndicator(color: Colors.white)),
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(color: Colors.white),
+              SizedBox(height: 24),
+              IdFaceGuidance(),
+            ],
+          ),
+        ),
       );
     }
 
@@ -319,6 +386,8 @@ class _CaptureIdScreenState extends State<CaptureIdScreen>
                 onPressed: _initializeCamera,
                 child: const Text('Retry'),
               ),
+              const SizedBox(height: 24),
+              const IdFaceGuidance(),
             ],
           ),
         ),
@@ -351,6 +420,13 @@ class _CaptureIdScreenState extends State<CaptureIdScreen>
                 ),
               ),
             ),
+          ),
+          // Kept visible above the shutter while the camera is open.
+          const Positioned(
+            left: 0,
+            right: 0,
+            bottom: 150,
+            child: IdFaceGuidance(),
           ),
           Align(
             alignment: Alignment.bottomCenter,

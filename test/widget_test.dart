@@ -42,26 +42,29 @@ void main() {
     },
   );
 
-  testWidgets(
-    'Identity verification screen explains the ID-first flow',
-    (WidgetTester tester) async {
-      await tester.pumpWidget(
-        const MaterialApp(home: IdentityVerificationInfoScreen()),
-      );
+  testWidgets('Identity verification screen explains the ID-first flow', (
+    WidgetTester tester,
+  ) async {
+    // Tall phone screen so every lazily built step is laid out.
+    tester.view.physicalSize = const Size(1080, 4000);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      const MaterialApp(home: IdentityVerificationInfoScreen()),
+    );
 
-      expect(find.text('Identity Verification'), findsAtLeastNWidgets(1));
-      expect(
-        find.text(
-          'Upload a valid ID first, then take a selfie. We match your '
-          'face to your ID photo.',
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('Upload front and back'), findsOneWidget);
-      expect(find.text('Take a selfie'), findsOneWidget);
-      expect(find.text('Continue'), findsOneWidget);
-    },
-  );
+    expect(find.text('Identity Verification'), findsAtLeastNWidgets(1));
+    expect(
+      find.text(
+        'For security and safety, please verify your identity by '
+        'uploading a valid ID and completing a face verification.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Upload Your ID'), findsOneWidget);
+    expect(find.text('Complete Face Verification'), findsOneWidget);
+    expect(find.text('Continue'), findsOneWidget);
+  });
 
   testWidgets('Post blood request welcome screen shows steps and checklist', (
     WidgetTester tester,
@@ -77,7 +80,7 @@ void main() {
     expect(find.text('Request Blood in an Emergency'), findsOneWidget);
     expect(find.text('Patient Information'), findsOneWidget);
     expect(find.text('Review & Submit'), findsOneWidget);
-    expect(find.text('Blood Request Form (BRF) as a PDF'), findsOneWidget);
+    expect(find.text('Photo of the Blood Request Form (BRF)'), findsOneWidget);
     expect(find.byTooltip('Help'), findsOneWidget);
     expect(find.text('Get Started'), findsOneWidget);
   });

@@ -8,6 +8,7 @@ import '../data/profile_repository.dart';
 import '../domain/birthday.dart';
 import '../domain/sorsogon_locations.dart';
 import '../domain/user_profile_model.dart';
+import '../../../core/widgets/date_pickers.dart';
 
 const _red = Color(0xFFC62828);
 const _softRed = Color(0xFFFDECEC);
@@ -73,6 +74,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     widget.profile.birthDate,
   );
   bool get _birthdayLocked => _savedBirthDate != null;
+
+  /// The name was checked against the ID during verification, so a verified
+  /// user cannot change it here (firestore.rules); PRC can correct it.
+  bool get _nameLocked => widget.profile.faceVerified;
   DateTime? _birthDate;
   late String? _gender = _blankToNull(widget.profile.gender);
   late String? _nationality = _blankToNull(widget.profile.nationality);
@@ -137,14 +142,12 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   Future<void> _pickBirthDate() async {
     if (_birthdayLocked) return;
     final today = widget.today ?? DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate:
-          _birthDate ?? DateTime(today.year - 18, today.month, today.day),
+    final picked = await showBirthdayPicker(
+      context,
+      initialDate: _birthDate,
       firstDate: Birthday.firstDate,
       lastDate: today,
-      initialEntryMode: DatePickerEntryMode.calendarOnly,
-      helpText: 'SELECT DATE OF BIRTH',
+      today: today,
     );
     if (picked != null) setState(() => _birthDate = Birthday.parse(picked));
   }
@@ -160,7 +163,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       await widget.repository.updatePersonalInfo(
         uid,
         PersonalInfoUpdate(
-          fullName: _nameController.text,
+          // Locked once verified: not sent, so the save is never refused.
+          fullName: _nameLocked ? null : _nameController.text,
           phoneNumber: _phoneController.text.replaceAll(RegExp(r'[\s-]'), ''),
           // Sent only for the one-time entry; a saved birthday is never
           // re-sent.
@@ -307,14 +311,23 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             ),
             _label('Full Name'),
             TextFormField(
+              key: const ValueKey('editProfileFullName'),
               controller: _nameController,
-              enabled: !_saving,
+              enabled: !_saving && !_nameLocked,
+              readOnly: _nameLocked,
               textCapitalization: TextCapitalization.words,
-              decoration: _decoration(
-                'Juan Dela Cruz',
-                icon: Icons.person_outline,
-              ),
-              validator: validateFullName,
+              decoration:
+                  _decoration(
+                    'Juan Dela Cruz',
+                    icon: Icons.person_outline,
+                  ).copyWith(
+                    helperText: _nameLocked
+                        ? 'Your name was verified with your ID. Contact '
+                              'PRC-Sorsogon to correct it.'
+                        : null,
+                    helperMaxLines: 2,
+                  ),
+              validator: _nameLocked ? null : validateFullName,
             ),
             _label('Date of Birth'),
             if (_birthdayLocked)

@@ -3,8 +3,9 @@ import 'package:flutter/material.dart';
 import '../identity_verification_flow.dart';
 
 const _red = Color(0xFFC62828);
-const _redSoft = Color(0xFFFFEBEE);
-const _ink = Color(0xFF1F1F1F);
+const _redSoft = Color(0xFFFDECEC);
+const _redLine = Color(0xFFF3C4C4);
+const _ink = Color(0xFF1A1A1A);
 const _muted = Color(0xFF6B6B6B);
 
 class IdentityVerificationInfoScreen extends StatelessWidget {
@@ -13,30 +14,34 @@ class IdentityVerificationInfoScreen extends StatelessWidget {
   static const _steps = [
     _Step(
       Icons.badge_outlined,
-      'Choose a valid ID',
-      'Select the government-issued ID type you will upload',
+      'Select a Valid ID',
+      'Choose a government-issued ID from the list '
+          "(e.g., National ID, Driver's License, UMID, PRC ID).",
     ),
     _Step(
-      Icons.credit_card_outlined,
-      'Upload front and back',
-      'Capture both sides clearly. Skipped if your ID is already on file',
+      Icons.file_upload_outlined,
+      'Upload Your ID',
+      'Upload a clear photo of the front and back of your ID. '
+          'Skipped if your ID is already on file.',
     ),
     _Step(
-      Icons.face_retouching_natural_outlined,
-      'Take a selfie',
-      'Follow the live face steps in good light',
+      Icons.center_focus_strong_outlined,
+      'Complete Face Verification',
+      'Take a real-time selfie and follow the on-screen instructions '
+          '(e.g., look left, right, and smile).',
     ),
     _Step(
       Icons.verified_outlined,
-      'Get verified',
-      'Your selfie is matched to your ID photo. You have 5 tries a day',
+      'Get Verified',
+      'We will match your selfie with your ID. You have 3 attempts; '
+          'after 3 failed attempts, verification is locked for 24 hours.',
     ),
   ];
 
   static const _tips = [
-    (Icons.wb_sunny_outlined, 'Find a well-lit place'),
-    (Icons.badge_outlined, 'Have your valid ID with you'),
-    (Icons.face_outlined, 'Remove hats, masks and sunglasses'),
+    (Icons.wb_sunny_outlined, 'Be in a well-lit environment.'),
+    (Icons.badge_outlined, 'Use your own and valid government-issued ID.'),
+    (Icons.wifi_rounded, 'Ensure a stable internet connection.'),
   ];
 
   Future<void> _continue(BuildContext context) async {
@@ -66,13 +71,13 @@ class IdentityVerificationInfoScreen extends StatelessWidget {
           'Identity Verification',
           style: TextStyle(
             color: _ink,
-            fontSize: 16,
-            fontWeight: FontWeight.bold,
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
           ),
         ),
         leading: Navigator.of(context).canPop()
             ? IconButton(
-                icon: const Icon(Icons.arrow_back, color: _ink, size: 20),
+                icon: const Icon(Icons.arrow_back, color: _ink, size: 24),
                 onPressed: () => Navigator.of(context).pop(),
               )
             : null,
@@ -82,44 +87,50 @@ class IdentityVerificationInfoScreen extends StatelessWidget {
           children: [
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 16),
                 children: [
                   const _Hero(),
-                  const SizedBox(height: 24),
-                  const _SectionLabel('HOW IT WORKS'),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 26),
+                  const _SectionHeader('VERIFICATION STEPS'),
+                  const SizedBox(height: 18),
                   for (var i = 0; i < _steps.length; i++)
                     _StepTile(
                       number: i + 1,
                       step: _steps[i],
                       isLast: i == _steps.length - 1,
                     ),
-                  const SizedBox(height: 20),
-                  const _SectionLabel('BEFORE YOU START'),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 22),
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 6,
-                    ),
+                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF7F7F8),
-                      borderRadius: BorderRadius.circular(14),
+                      color: const Color(0xFFF6F6F7),
+                      borderRadius: BorderRadius.circular(18),
                     ),
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        const Text(
+                          'BEFORE YOU START',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.2,
+                            color: _ink,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
                         for (final (icon, text) in _tips)
                           Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 7),
+                            padding: const EdgeInsets.symmetric(vertical: 8),
                             child: Row(
                               children: [
-                                Icon(icon, size: 18, color: _red),
-                                const SizedBox(width: 12),
+                                Icon(icon, size: 22, color: _red),
+                                const SizedBox(width: 14),
                                 Expanded(
                                   child: Text(
                                     text,
                                     style: const TextStyle(
-                                      fontSize: 13,
+                                      fontSize: 13.5,
                                       color: _ink,
                                     ),
                                   ),
@@ -130,54 +141,26 @@ class IdentityVerificationInfoScreen extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  const Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(Icons.lock_outline, size: 16, color: _muted),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Your ID and selfie are only used to verify your '
-                          'identity for Blood-Connect.',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: _muted,
-                            height: 1.35,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
                 ],
               ),
             ),
-            Container(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.06),
-                    blurRadius: 12,
-                    offset: const Offset(0, -2),
-                  ),
-                ],
-              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 8, 18, 12),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   SizedBox(
                     width: double.infinity,
-                    height: 50,
+                    height: 54,
                     child: ElevatedButton(
                       onPressed: () => _continue(context),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: _red,
                         foregroundColor: Colors.white,
-                        elevation: 0,
+                        elevation: 3,
+                        shadowColor: _red.withValues(alpha: 0.4),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(16),
                         ),
                       ),
                       child: const Row(
@@ -186,25 +169,29 @@ class IdentityVerificationInfoScreen extends StatelessWidget {
                           Text(
                             'Continue',
                             style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
-                          SizedBox(width: 8),
-                          Icon(Icons.arrow_forward_rounded, size: 18),
+                          SizedBox(width: 10),
+                          Icon(Icons.arrow_forward_rounded, size: 22),
                         ],
                       ),
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                   const Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.schedule, size: 13, color: _muted),
-                      SizedBox(width: 4),
-                      Text(
-                        'Takes about a minute to complete',
-                        style: TextStyle(fontSize: 11, color: _muted),
+                      Icon(Icons.info_outline, size: 15, color: _muted),
+                      SizedBox(width: 6),
+                      // Flexible so large system text wraps instead of overflowing.
+                      Flexible(
+                        child: Text(
+                          'This process takes about 1 minute to complete.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12, color: _muted),
+                        ),
                       ),
                     ],
                   ),
@@ -223,119 +210,147 @@ class _Hero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [_redSoft, Color(0xFFFFF7F7)],
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(24),
+      child: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFFCE4E4), Color(0xFFFFF5F5)],
+          ),
         ),
-        border: Border.all(color: const Color(0xFFF8D7D7)),
-      ),
-      child: Column(
-        children: [
-          Container(
-            width: 64,
-            height: 64,
-            decoration: BoxDecoration(
-              color: _red,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: _red.withValues(alpha: 0.3),
-                  blurRadius: 16,
-                  offset: const Offset(0, 6),
-                ),
-              ],
+        child: Stack(
+          children: [
+            // Soft blood-drop watermark in the top-right corner.
+            Positioned(
+              right: -6,
+              top: 10,
+              child: Icon(
+                Icons.water_drop,
+                size: 110,
+                color: _red.withValues(alpha: 0.06),
+              ),
             ),
-            child: const Icon(
-              Icons.verified_user_outlined,
-              color: Colors.white,
-              size: 32,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 22),
+              child: Column(
+                children: [
+                  Container(
+                    width: 84,
+                    height: 84,
+                    decoration: BoxDecoration(
+                      color: _red,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: _red.withValues(alpha: 0.3),
+                          blurRadius: 18,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: const Icon(
+                      Icons.verified_user_outlined,
+                      color: Colors.white,
+                      size: 44,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Verify Your Identity',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      color: _ink,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'For security and safety, please verify your identity by '
+                    'uploading a valid ID and completing a face verification.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 14, color: _muted, height: 1.45),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 14),
-          const Text(
-            'Verify your identity',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              color: _ink,
-            ),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Upload a valid ID first, then take a selfie. We match your '
-            'face to your ID photo.',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, color: _muted, height: 1.4),
-          ),
-          const SizedBox(height: 14),
-          const Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            alignment: WrapAlignment.center,
-            children: [
-              _Chip(Icons.schedule, '~1 minute'),
-              _Chip(Icons.shield_outlined, 'Keeps donors safe'),
-            ],
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
 class _Chip extends StatelessWidget {
-  const _Chip(this.icon, this.label);
+  const _Chip(this.icon, this.label, {this.wrapText = false});
 
   final IconData icon;
   final String label;
 
+  /// Only for a chip given a bounded width (e.g. inside Expanded):
+  /// a Flexible label under unbounded width throws at layout time.
+  final bool wrapText;
+
   @override
   Widget build(BuildContext context) {
+    final text = Text(
+      label,
+      style: const TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        color: _ink,
+        height: 1.25,
+      ),
+    );
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(30),
+        boxShadow: [
+          BoxShadow(
+            color: _red.withValues(alpha: 0.06),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 13, color: _red),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: _ink,
-            ),
-          ),
+          Icon(icon, size: 18, color: _red),
+          const SizedBox(width: 8),
+          if (wrapText) Flexible(child: text) else text,
         ],
       ),
     );
   }
 }
 
-class _SectionLabel extends StatelessWidget {
-  const _SectionLabel(this.text);
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader(this.text);
 
   final String text;
 
   @override
   Widget build(BuildContext context) {
-    return Text(
-      text,
-      style: const TextStyle(
-        fontSize: 11,
-        fontWeight: FontWeight.bold,
-        letterSpacing: 1.1,
-        color: _muted,
-      ),
+    return Row(
+      children: [
+        Text(
+          text,
+          style: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1.2,
+            color: _ink,
+          ),
+        ),
+        const SizedBox(width: 14),
+        Expanded(child: Container(height: 1.5, color: _red)),
+      ],
     );
   }
 }
@@ -366,38 +381,38 @@ class _StepTile extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SizedBox(
-            width: 40,
+            width: 60,
             child: Column(
               children: [
                 Stack(
                   clipBehavior: Clip.none,
                   children: [
                     Container(
-                      width: 40,
-                      height: 40,
+                      width: 52,
+                      height: 52,
                       decoration: const BoxDecoration(
                         color: _redSoft,
                         shape: BoxShape.circle,
                       ),
-                      child: Icon(step.icon, color: _red, size: 20),
+                      child: Icon(step.icon, color: _red, size: 26),
                     ),
                     Positioned(
-                      right: -2,
-                      top: -2,
+                      right: -6,
+                      top: -6,
                       child: Container(
-                        width: 17,
-                        height: 17,
+                        width: 22,
+                        height: 22,
                         decoration: BoxDecoration(
                           color: _red,
                           shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 1.5),
+                          border: Border.all(color: Colors.white, width: 2),
                         ),
                         alignment: Alignment.center,
                         child: Text(
                           '$number',
                           style: const TextStyle(
                             color: Colors.white,
-                            fontSize: 9,
+                            fontSize: 11,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
@@ -410,37 +425,34 @@ class _StepTile extends StatelessWidget {
                     child: Container(
                       width: 2,
                       margin: const EdgeInsets.symmetric(vertical: 4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF3C4C4),
-                        borderRadius: BorderRadius.circular(1),
-                      ),
+                      color: _redLine,
                     ),
                   ),
               ],
             ),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 12),
           Expanded(
             child: Padding(
-              padding: EdgeInsets.only(top: 2, bottom: isLast ? 0 : 18),
+              padding: EdgeInsets.only(top: 4, bottom: isLast ? 0 : 20),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     step.title,
                     style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
                       color: _ink,
                     ),
                   ),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 4),
                   Text(
                     step.subtitle,
                     style: const TextStyle(
-                      fontSize: 12,
+                      fontSize: 13,
                       color: _muted,
-                      height: 1.35,
+                      height: 1.4,
                     ),
                   ),
                 ],

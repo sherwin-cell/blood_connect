@@ -28,13 +28,16 @@ void main() {
     'frontIdImageUrl': 'private/id-front',
   };
 
-  testWidgets('shows the submitted information and the read-only notice',
-      (tester) async {
+  testWidgets('shows the submitted information and the read-only notice', (
+    tester,
+  ) async {
     await pump(tester, submitted);
 
-    expect(find.text('Status: Pending'), findsOneWidget);
-    expect(find.byKey(const Key('donor-application-read-only-notice')),
-        findsOneWidget);
+    expect(find.text('Status: Pending review'), findsOneWidget);
+    expect(
+      find.byKey(const Key('donor-application-read-only-notice')),
+      findsOneWidget,
+    );
     expect(find.text(donorApplicationReadOnlyNotice), findsOneWidget);
     expect(find.text('Juan Dela Cruz'), findsOneWidget);
 
@@ -49,8 +52,9 @@ void main() {
     expect(find.text('Attached from Account Verification'), findsOneWidget);
   });
 
-  testWidgets('shows screening answers, including unanswered ones',
-      (tester) async {
+  testWidgets('shows screening answers, including unanswered ones', (
+    tester,
+  ) async {
     await pump(tester, submitted);
 
     await tester.scrollUntilVisible(

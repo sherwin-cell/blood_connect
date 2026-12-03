@@ -8,6 +8,7 @@ import '../../../profile/domain/birthday.dart';
 import '../../../donor/presentation/widgets/step_indicator.dart';
 import 'apply_donor_step2_screen.dart';
 import '../../../help/presentation/help_guides_screen.dart';
+import '../../../../core/widgets/date_pickers.dart';
 
 class ApplyDonorStep1Screen extends StatefulWidget {
   const ApplyDonorStep1Screen({
@@ -192,24 +193,12 @@ class _ApplyDonorStep1ScreenState extends State<ApplyDonorStep1Screen> {
   /// One-time fallback for legacy accounts without a saved birthday.
   Future<void> _selectBirthday(BuildContext context) async {
     if (_profileBirthDate != null) return; // Read-only from the profile.
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime.now().subtract(const Duration(days: 6570)),
+    final DateTime? picked = await showBirthdayPicker(
+      context,
+      initialDate: _pickedBirthDate,
       firstDate: Birthday.firstDate,
       lastDate: DateTime.now(),
-      initialEntryMode: DatePickerEntryMode.calendarOnly,
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(
-              primary: donorGreen,
-              onPrimary: Colors.white,
-              onSurface: Colors.black,
-            ),
-          ),
-          child: child!,
-        );
-      },
+      accent: donorGreen,
     );
 
     if (picked != null) {

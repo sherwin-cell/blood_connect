@@ -60,15 +60,17 @@ class CancellationRequest {
       : null;
 }
 
-/// Same rules as firestore.rules (bloodCommitted) and the admin portal
-/// (cancellationReviewReasons).
+/// Every cancellation goes to PRC review (Official Workflow §2.3, §9): the
+/// request becomes `cancellation_requested` until PRC confirms (cancelled)
+/// or declines (back to `cancellationRequest.previousStatus`).
+/// Same as the admin portal (cancellationReviewReasons, pendingCancellationOf).
 abstract final class RequestCancellation {
-  /// Why PRC must review a cancellation; empty means the requester may
-  /// cancel directly. PRC has committed blood when it confirmed a donor
+  /// What PRC has already committed to the request, shown to the requester
+  /// and to PRC when it reviews the cancellation: a confirmed donor
   /// (matchedDonorCodes, kept even if that donor later withdrew; or status
-  /// matched), holds a CURRENT PRC stock reservation (prcStock.reservedUnits
-  /// is a number > 0; prcStockNotices is only the notice log), the blood
-  /// is ready for pickup, or units were already released (Step 4).
+  /// matched), a CURRENT PRC stock reservation (prcStock.reservedUnits is a
+  /// number > 0), blood ready for pickup, or units already released
+  /// (Step 4). Empty when nothing is committed yet; PRC still reviews.
   static List<CancellationReviewReason> reviewReasons(
     Map<String, dynamic> data,
   ) {
@@ -88,15 +90,15 @@ abstract final class RequestCancellation {
     ];
   }
 
-  static bool needsReview(Map<String, dynamic> data) =>
-      reviewReasons(data).isNotEmpty;
-
-  /// The cancellation request waiting for PRC, or null.
+  /// The cancellation request waiting for PRC, or null. Requests asked
+  /// before W8 kept their status with a pending cancellationRequest; they
+  /// still count until PRC decides.
   static CancellationRequest? pending(Map<String, dynamic> data) {
-    final status = data['status']?.toString();
+    final status = data['status']?.toString().trim().toLowerCase();
     final request = CancellationRequest.fromRequest(data);
     return request?.status == CancellationRequestStatus.pending &&
-            RequestStatus.canBeCancelled(status)
+            (status == RequestStatus.cancellationRequested ||
+                RequestStatus.canBeCancelled(status))
         ? request
         : null;
   }

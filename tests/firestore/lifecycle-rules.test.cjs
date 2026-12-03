@@ -179,8 +179,39 @@ async function main() {
 
   const db = (uid) => testEnv.authenticatedContext(uid).firestore();
 
-  // The app's direct cancel (X2): server times, a reason, exact fields.
-  const cancel = (uid) => ({
+  // The app's cancellation request (W8, Official Workflow §2.3): the status
+  // becomes cancellation_requested while PRC reviews it, with the status
+  // (and, when a donor summary exists, the summary status) to restore if
+  // PRC declines.
+  const askToCancel = (uid, previousStatus, previousSummaryStatus) => ({
+    status: "cancellation_requested",
+    cancellationRequest: {
+      reason: "Patient transferred",
+      requestedAt: serverTimestamp(),
+      requestedBy: uid,
+      status: "pending",
+      previousStatus,
+      ...(previousSummaryStatus === undefined ? {} : { previousSummaryStatus }),
+    },
+    updatedAt: serverTimestamp(),
+  });
+
+  // Asking PRC on a request that has a donor summary: one write that also
+  // hides the summary from donors.
+  const askToCancelWithSummary = (uid, requestId = "open-req") => {
+    const requesterDb = db(uid);
+    const batch = writeBatch(requesterDb);
+    batch.update(doc(requesterDb, "blood_requests", requestId), askToCancel(uid, "active", "active"));
+    batch.update(doc(requesterDb, "request_summaries", requestId), {
+      status: "cancellation_requested",
+      updatedAt: serverTimestamp(),
+    });
+    return batch.commit();
+  };
+
+  // The old direct cancel: no longer allowed (§2.3, §9: PRC reviews every
+  // cancellation).
+  const directCancel = (uid) => ({
     status: "cancelled",
     cancelledBy: uid,
     cancelledAt: serverTimestamp(),
@@ -189,34 +220,164 @@ async function main() {
   });
 
   try {
-    console.log("\n--- REQUEST CANCELLATION ---\n");
+    console.log("\n--- REQUEST CANCELLATION (W8) ---\n");
 
     await seed();
     await test(
-      "Requester can cancel their own open request",
-      () => updateDoc(doc(db(requesterId), "blood_requests", "open-req"), cancel(requesterId)),
+      "Requester can ask PRC to cancel their open request (summary hidden in the same write)",
+      () => askToCancelWithSummary(requesterId),
       true
     );
 
     await seed();
     await test(
-      "Requester can cancel their own pending request",
-      () => updateDoc(doc(db(requesterId), "blood_requests", "pending-req"), cancel(requesterId)),
+      "Requester can ask PRC to cancel their pending request (no summary yet)",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "pending-req"), askToCancel(requesterId, "pending")),
       true
     );
 
     await seed();
     await test(
-      "Requester cannot cancel a fulfilled request",
-      () => updateDoc(doc(db(requesterId), "blood_requests", "fulfilled-req"), cancel(requesterId)),
+      "Requester can no longer cancel an open request directly",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "open-req"), directCancel(requesterId)),
       false
     );
 
     await seed();
     await test(
-      "Another user cannot cancel someone else's request",
-      () => updateDoc(doc(db(strangerId), "blood_requests", "open-req"), cancel(strangerId)),
+      "Requester can no longer cancel a pending request directly",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "pending-req"), directCancel(requesterId)),
       false
+    );
+
+    await seed();
+    await test(
+      "Requester cannot ask to cancel a fulfilled request",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "fulfilled-req"), askToCancel(requesterId, "fulfilled")),
+      false
+    );
+
+    await seed();
+    await test(
+      "Another user cannot ask to cancel someone else's request",
+      () => updateDoc(doc(db(strangerId), "blood_requests", "pending-req"), askToCancel(strangerId, "pending")),
+      false
+    );
+
+    await seed();
+    await test(
+      "Cancellation request needs a reason",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "pending-req"), {
+        ...askToCancel(requesterId, "pending"),
+        cancellationRequest: { ...askToCancel(requesterId, "pending").cancellationRequest, reason: "  " },
+      }),
+      false
+    );
+
+    await seed();
+    await test(
+      "Cancellation reason is at most 500 characters",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "pending-req"), {
+        ...askToCancel(requesterId, "pending"),
+        cancellationRequest: { ...askToCancel(requesterId, "pending").cancellationRequest, reason: "x".repeat(501) },
+      }),
+      false
+    );
+
+    await seed();
+    await test(
+      "previousStatus must be the request's real status",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "pending-req"), askToCancel(requesterId, "active")),
+      false
+    );
+
+    await seed();
+    await test(
+      "previousSummaryStatus is required when a donor summary exists",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "open-req"), askToCancel(requesterId, "active")),
+      false
+    );
+
+    await seed();
+    await test(
+      "previousSummaryStatus must match the donor summary",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "open-req"), askToCancel(requesterId, "active", "matched")),
+      false
+    );
+
+    await seed();
+    await test(
+      "previousSummaryStatus is refused when there is no summary",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "pending-req"), askToCancel(requesterId, "pending", "active")),
+      false
+    );
+
+    await seed();
+    await askToCancelWithSummary(requesterId);
+    await test(
+      "Requester cannot cancel themselves while PRC is reviewing",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "open-req"), directCancel(requesterId)),
+      false
+    );
+
+    await seed();
+    await askToCancelWithSummary(requesterId);
+    await test(
+      "Requester cannot send a second cancellation request while one is under review",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "open-req"), askToCancel(requesterId, "cancellation_requested", "cancellation_requested")),
+      false
+    );
+
+    await seed();
+    await askToCancelWithSummary(requesterId);
+    await test(
+      "Requester cannot put the request back to its previous status",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "open-req"), { status: "active" }),
+      false
+    );
+
+    await seed();
+    await askToCancelWithSummary(requesterId);
+    await test(
+      "Donor cannot offer on a request under cancellation review",
+      () => setDoc(doc(db(donorId), "blood_requests", "open-req", "offers", "new-offer"), {
+        requestId: "open-req",
+        donorId,
+        donorBloodType: "O+",
+        status: "pending",
+        createdAt: serverTimestamp(),
+      }),
+      false
+    );
+
+    await seed();
+    await askToCancelWithSummary(requesterId);
+    await test(
+      "PRC can decline: restore the request and the summary",
+      () => {
+        const adminDb = db(adminId);
+        const batch = writeBatch(adminDb);
+        batch.update(doc(adminDb, "blood_requests", "open-req"), {
+          status: "active",
+          "cancellationRequest.status": "declined",
+          updatedAt: serverTimestamp(),
+        });
+        batch.update(doc(adminDb, "request_summaries", "open-req"), { status: "active" });
+        return batch.commit();
+      },
+      true
+    );
+
+    await seed();
+    await askToCancelWithSummary(requesterId);
+    await test(
+      "PRC can approve: the request becomes cancelled",
+      () => updateDoc(doc(db(adminId), "blood_requests", "open-req"), {
+        status: "cancelled",
+        "cancellationRequest.status": "approved",
+        updatedAt: serverTimestamp(),
+      }),
+      true
     );
 
     await seed();
@@ -240,6 +401,117 @@ async function main() {
       "Requester can create a request for a specific blood type",
       () => setDoc(doc(db(requesterId), "blood_requests", "new-req"), newRequest("AB-")),
       true
+    );
+
+    // Units and component from the BRF (Official Workflow §2.1); PRC confirms.
+    const withUnits = (units, component, extra = {}) => ({
+      ...newRequest("AB-"),
+      unitsRequired: units,
+      unitsNeeded: units,
+      component,
+      ...extra,
+    });
+
+    await seed();
+    await test(
+      "Requester can create a request with units and component",
+      () => setDoc(doc(db(requesterId), "blood_requests", "new-req"), withUnits(2, "Red Blood Cells")),
+      true
+    );
+
+    for (const units of [0, 21, 1.5, "2"]) {
+      await seed();
+      await test(
+        `Requester cannot create a request with units ${JSON.stringify(units)}`,
+        () => setDoc(doc(db(requesterId), "blood_requests", "new-req"), withUnits(units, "Plasma")),
+        false
+      );
+    }
+
+    await seed();
+    await test(
+      "Requester cannot create a request with an unknown component",
+      () => setDoc(doc(db(requesterId), "blood_requests", "new-req"), withUnits(1, "Gold Blood")),
+      false
+    );
+
+    await seed();
+    await test(
+      "unitsNeeded must equal unitsRequired",
+      () => setDoc(doc(db(requesterId), "blood_requests", "new-req"), withUnits(2, "Plasma", { unitsNeeded: 5 })),
+      false
+    );
+
+    await seed();
+    await test(
+      "Requester cannot mark their own units as PRC-confirmed",
+      () => setDoc(doc(db(requesterId), "blood_requests", "new-req"),
+        withUnits(2, "Plasma", { unitsConfirmedAt: serverTimestamp(), unitsConfirmedBy: requesterId })),
+      false
+    );
+
+    await seed();
+    await test(
+      "Requester cannot change units after submitting",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "pending-req"), { unitsRequired: 5, unitsNeeded: 5 }),
+      false
+    );
+
+    await seed();
+    await test(
+      "Requester cannot change the component after submitting",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "pending-req"), { component: "Platelets" }),
+      false
+    );
+
+    await seed();
+    await test(
+      "Requester cannot confirm units after submitting",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "pending-req"), { unitsConfirmedAt: serverTimestamp() }),
+      false
+    );
+
+    await seed();
+    await test(
+      "PRC can confirm or correct units and component",
+      () => updateDoc(doc(db(adminId), "blood_requests", "pending-req"), {
+        unitsRequired: 3,
+        unitsNeeded: 3,
+        component: "Whole Blood",
+        unitsConfirmedAt: serverTimestamp(),
+        unitsConfirmedBy: adminId,
+      }),
+      true
+    );
+
+    // Request number BR-YYYY-NNNNNN: assigned by the backend only.
+    await seed();
+    await test(
+      "Requester cannot create a request with a request number",
+      () => setDoc(doc(db(requesterId), "blood_requests", "new-req"),
+        { ...newRequest("AB-"), requestNumber: "BR-2026-000001", requestSequence: 1 }),
+      false
+    );
+
+    await seed();
+    await test(
+      "Requester cannot set or change the request number",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "pending-req"), { requestNumber: "BR-2026-000099" }),
+      false
+    );
+
+    await seed();
+    await test(
+      "Clients cannot write request number counters or claims",
+      () => setDoc(doc(db(adminId), "request_number_counters", "2026"), { lastSequence: 0 }),
+      false
+    );
+
+    await seed();
+    await test(
+      "Clients cannot claim a request number",
+      () => setDoc(doc(db(requesterId), "request_numbers", "BR-2026-000001"), { requestId: "x" }),
+      false
     );
 
     // R5: only users who finished identity verification may request blood.
@@ -315,9 +587,9 @@ async function main() {
 
     await seed();
     await test(
-      "Requester cannot change other fields while cancelling",
-      () => updateDoc(doc(db(requesterId), "blood_requests", "open-req"), {
-        ...cancel(requesterId),
+      "Requester cannot change other fields while asking to cancel",
+      () => updateDoc(doc(db(requesterId), "blood_requests", "pending-req"), {
+        ...askToCancel(requesterId, "pending"),
         bloodType: "AB-",
       }),
       false
@@ -325,26 +597,35 @@ async function main() {
 
     await seed();
     await test(
-      "Requester can close the donor-facing summary when cancelling",
-      // Only in the same write that cancels the request (getAfter in the rules).
+      "Requester cannot hide the donor summary without asking to cancel",
+      () => updateDoc(doc(db(requesterId), "request_summaries", "open-req"), {
+        status: "cancellation_requested",
+        updatedAt: serverTimestamp(),
+      }),
+      false
+    );
+
+    await seed();
+    await test(
+      "Requester can no longer close the donor summary as cancelled",
       () => {
         const requesterDb = db(requesterId);
         const batch = writeBatch(requesterDb);
-        batch.update(doc(requesterDb, "blood_requests", "open-req"), cancel(requesterId));
+        batch.update(doc(requesterDb, "blood_requests", "open-req"), directCancel(requesterId));
         batch.update(doc(requesterDb, "request_summaries", "open-req"), {
           status: "cancelled",
           updatedAt: serverTimestamp(),
         });
         return batch.commit();
       },
-      true
+      false
     );
 
     await seed();
     await test(
-      "Another user cannot close someone else's summary",
+      "Another user cannot change someone else's summary",
       () => updateDoc(doc(db(strangerId), "request_summaries", "open-req"), {
-        status: "cancelled",
+        status: "cancellation_requested",
       }),
       false
     );
@@ -361,12 +642,14 @@ async function main() {
 
     await seed();
     await test(
-      "Eligible donor can offer on an open request",
+      // Donation-first matching (owner decision 2026-12-03): offers are
+      // created only by blood_connect_backend (POST /api/donations/respond).
+      "Even an eligible donor cannot create an offer directly (backend only)",
       () => setDoc(
         doc(db(donorId), "blood_requests", "open-req", "offers", "new-offer"),
         newOffer(donorId, "open-req")
       ),
-      true
+      false
     );
 
     await seed();
@@ -474,9 +757,9 @@ async function main() {
 
     await seed();
     await test(
-      "Requester can read offers on their own request",
+      "Requester cannot read offers on their own request (W21: matchedDonors instead)",
       () => getDocs(collection(db(requesterId), "blood_requests", "open-req", "offers")),
-      true
+      false
     );
 
     await seed();
@@ -538,13 +821,29 @@ async function main() {
       status: "pending",
       brfFileUrl,
     });
-    const ownBrf = `secure://raw/blood_connect_private/${requesterId}/brf/form1.pdf`;
+    const ownBrf = `secure://image/blood_connect_private/${requesterId}/brf/form1.jpg`;
 
     await seed();
     await test(
       "Requester can submit a request with their private Blood Request Form",
       () => setDoc(doc(db(requesterId), "blood_requests", "new-req"), requestWithBrf(ownBrf)),
       true
+    );
+
+    await seed();
+    await test(
+      "A PNG photo is accepted as the Blood Request Form",
+      () => setDoc(doc(db(requesterId), "blood_requests", "new-req"),
+        requestWithBrf(`secure://image/blood_connect_private/${requesterId}/brf/form1.png`)),
+      true
+    );
+
+    await seed();
+    await test(
+      "A PDF is no longer accepted as a new Blood Request Form",
+      () => setDoc(doc(db(requesterId), "blood_requests", "new-req"),
+        requestWithBrf(`secure://raw/blood_connect_private/${requesterId}/brf/form1.pdf`)),
+      false
     );
 
     await seed();
@@ -559,7 +858,7 @@ async function main() {
     await test(
       "Someone else's private Blood Request Form is refused",
       () => setDoc(doc(db(requesterId), "blood_requests", "new-req"),
-        requestWithBrf(`secure://raw/blood_connect_private/${strangerId}/brf/form1.pdf`)),
+        requestWithBrf(`secure://image/blood_connect_private/${strangerId}/brf/form1.jpg`)),
       false
     );
 

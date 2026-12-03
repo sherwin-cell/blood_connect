@@ -83,7 +83,15 @@ class _SelectValidIdScreenState extends State<SelectValidIdScreen> {
   Future<void> _pickBothImagesFromGallery() async {
     if (!context.read<RequestIdVerificationProvider>().canSubmitId) return;
     try {
-      final pickedFiles = await _picker.pickMultiImage(imageQuality: 85);
+      // Gallery photos are full camera resolution (the Galaxy A12's main
+      // camera is 48 MP, often over the backend's 10 MB upload limit or the
+      // upload timeout, which shows as "No connection"). 2560 px is still
+      // larger than the in-app ID camera (1920 px), enough for the OCR.
+      final pickedFiles = await _picker.pickMultiImage(
+        imageQuality: 85,
+        maxWidth: 2560,
+        maxHeight: 2560,
+      );
       if (!mounted) return;
       if (pickedFiles.isEmpty) return;
       if (pickedFiles.length != 2) {
@@ -272,8 +280,16 @@ class _SelectValidIdScreenState extends State<SelectValidIdScreen> {
                     if (!submitted) ...[
                       _headerCard(),
                       const SizedBox(height: 20),
-                      const Text(
-                        'Government-Issued ID *',
+                      const Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(text: 'Government-Issued ID '),
+                            TextSpan(
+                              text: '*',
+                              style: TextStyle(color: Colors.red),
+                            ),
+                          ],
+                        ),
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.bold,
@@ -299,7 +315,7 @@ class _SelectValidIdScreenState extends State<SelectValidIdScreen> {
                           SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              'Make sure your name, photo and ID number are clearly visible.',
+                              'Make sure your name and photo are clearly visible.',
                               style: TextStyle(
                                 fontSize: 11,
                                 color: Colors.black54,

@@ -12,19 +12,14 @@ typedef DocList = List<MapEntry<String, Map<String, dynamic>>>;
 /// requests and whether PRC has confirmed a donor for each.
 ///
 /// Read-only and anonymised: donors appear only as a `DNR-xxxx` code and
-/// blood type. PRC-Sorsogon handles all coordination.
+/// blood type, from the request's own matchedDonors (never its offers).
+/// PRC-Sorsogon handles all coordination.
 class MatchedDonorsScreen extends StatefulWidget {
-  const MatchedDonorsScreen({
-    super.key,
-    this.userId,
-    this.requests,
-    this.offersFor,
-  });
+  const MatchedDonorsScreen({super.key, this.userId, this.requests});
 
   /// Test hooks; default to the signed-in user and Firestore.
   final String? userId;
   final Stream<DocList>? requests;
-  final Stream<DocList> Function(String requestId)? offersFor;
 
   @override
   State<MatchedDonorsScreen> createState() => _MatchedDonorsScreenState();
@@ -46,19 +41,13 @@ class _MatchedDonorsScreenState extends State<MatchedDonorsScreen> {
                   (s) => [for (final d in s.docs) MapEntry(d.id, d.data())],
                 ));
 
-  final Map<String, Stream<DocList>> _offers = {};
-
-  Stream<DocList> _offersFor(String requestId) => _offers.putIfAbsent(
-    requestId,
-    () => widget.offersFor?.call(requestId) ?? matchedDonorOffers(requestId),
-  );
-
-  void _open(String requestId) {
+  void _open(String requestId, Map<String, dynamic> data) {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => MatchedDonorDetailScreen(
           requestId: requestId,
-          offers: widget.offersFor?.call(requestId),
+          // Tests pass their requests in; the app reads Firestore live.
+          request: widget.requests == null ? null : Stream.value(data),
         ),
       ),
     );
@@ -126,13 +115,9 @@ class _MatchedDonorsScreenState extends State<MatchedDonorsScreen> {
                       for (final p in requests)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 12),
-                          child: StreamBuilder<DocList>(
-                            stream: _offersFor(p.id),
-                            builder: (context, offers) => _RequestTile(
-                              match: RequestMatch(p, offers.data ?? const []),
-                              loading: !offers.hasData && !offers.hasError,
-                              onTap: () => _open(p.id),
-                            ),
+                          child: _RequestTile(
+                            match: RequestMatch(p),
+                            onTap: () => _open(p.id, p.data),
                           ),
                         ),
                   ],
@@ -175,20 +160,15 @@ class _Empty extends StatelessWidget {
 }
 
 class _RequestTile extends StatelessWidget {
-  const _RequestTile({
-    required this.match,
-    required this.loading,
-    required this.onTap,
-  });
+  const _RequestTile({required this.match, required this.onTap});
 
   final RequestMatch match;
-  final bool loading;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final p = match.request;
-    final matched = !loading && match.state == MatchState.matched;
+    final matched = match.state == MatchState.matched;
     return Material(
       color: matched ? matchGreenTint : Colors.white,
       borderRadius: BorderRadius.circular(14),
@@ -237,17 +217,7 @@ class _RequestTile extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    if (loading)
-                      const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: matchRed,
-                        ),
-                      )
-                    else
-                      MatchStatusPill.forState(match.state, match.stateLabel),
+                    MatchStatusPill.forState(match.state, match.stateLabel),
                   ],
                 ),
               ),

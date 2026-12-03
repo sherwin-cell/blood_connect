@@ -1,7 +1,8 @@
 // Security rules tests for face verification data.
 //
 // users/{uid}.faceVerified and .faceVerification are written only by the
-// backend (Admin SDK) or a PRC admin. face_verification_attempts and
+// backend (Admin SDK); PRC admins can read but not change them.
+// face_verification_attempts and
 // face_verification_quota are backend-only: admins read, nobody writes.
 //
 // Run against the Firestore emulator (requires Java 21):
@@ -21,6 +22,7 @@ const {
   getDoc,
   getDocs,
   deleteDoc,
+  deleteField,
   addDoc,
   collection,
   query,
@@ -88,6 +90,27 @@ async function main() {
         userId,
         day: "2026-11-23",
         count: 5,
+      });
+      // Backend-only (Admin SDK): no client rule exists for these two.
+      await setDoc(doc(db, "face_verification_lockout", userId), {
+        userId,
+        failedAttempts: 3,
+        lockedUntil: new Date("2026-11-30T00:00:00Z"),
+      });
+      // The ID lock, independent of the face lock above.
+      await setDoc(doc(db, "id_check_lockout", userId), {
+        userId,
+        failedAttempts: 3,
+        lockedUntil: new Date("2026-11-30T00:00:00Z"),
+      });
+      // Legacy (the replaced 5-per-day limit): still backend-only.
+      await setDoc(doc(db, "id_check_quota", userId), {
+        userId,
+        checks: [new Date("2026-11-29T01:00:00Z"), new Date("2026-11-29T02:00:00Z")],
+        freeReread: {
+          idImageUrl: `secure://image/blood_connect_private/${userId}/id_front/a.jpg`,
+          grantedAt: new Date("2026-11-29T02:00:00Z"),
+        },
       });
     });
   }
@@ -175,12 +198,12 @@ async function main() {
 
     await seed();
     await test(
-      "PRC admin can manually approve a user",
+      "PRC admin cannot manually approve a user (verification is automatic)",
       () => updateDoc(doc(db(adminId), "users", userId), {
         faceVerified: true,
         faceVerification: { result: "approved_by_admin", reviewedBy: adminId },
       }),
-      true
+      false
     );
 
     // ------------------------------------------------------------------
@@ -297,6 +320,210 @@ async function main() {
       "Admin can read the counter",
       () => getDoc(doc(db(adminId), "face_verification_quota", `${userId}_2026-11-23`)),
       true
+    );
+
+    // ------------------------------------------------------------------
+    // face_verification_lockout and id_check_quota: backend only. No client,
+    // not even a PRC admin, may read or write them.
+    // ------------------------------------------------------------------
+
+    for (const [name, collectionName, reset] of [
+      ["face lockout", "face_verification_lockout", { failedAttempts: 0, lockedUntil: null }],
+      ["ID lock", "id_check_lockout", { failedAttempts: 0, lockedUntil: null }],
+      ["ID-check quota", "id_check_quota", { checks: [] }],
+    ]) {
+      for (const [who, uid] of [["User", userId], ["Another user", otherId], ["PRC admin", adminId]]) {
+        await seed();
+        await test(
+          `${who} cannot read the ${name}`,
+          () => getDoc(doc(db(uid), collectionName, userId)),
+          false
+        );
+      }
+
+      await seed();
+      await test(
+        `User cannot reset their ${name}`,
+        () => updateDoc(doc(db(userId), collectionName, userId), reset),
+        false
+      );
+
+      await seed();
+      await test(
+        `User cannot delete their ${name}`,
+        () => deleteDoc(doc(db(userId), collectionName, userId)),
+        false
+      );
+
+      await seed();
+      await test(
+        `PRC admin cannot change the ${name}`,
+        () => updateDoc(doc(db(adminId), collectionName, userId), reset),
+        false
+      );
+
+      await seed();
+      await test(
+        `User cannot create the ${name} of a new account`,
+        () => setDoc(doc(db(otherId), collectionName, otherId), { userId: otherId, ...reset }),
+        false
+      );
+    }
+
+    // The passed-ID record (id_verifications/{uid}.identityCheck) is written
+    // only by the backend: a forged one would skip ID verification.
+    const forgedPass = {
+      result: "match", passed: true, idNumberRead: true, idNumber: "1234567890123456",
+      idImageUrl: `secure://image/blood_connect_private/${userId}/id_front/a.jpg`,
+      profileKey: "forged",
+    };
+    await seed();
+    await testEnv.withSecurityRulesDisabled((context) =>
+      setDoc(doc(context.firestore(), "id_verifications", userId), {
+        userId, status: "submitted", idType: "Philippine National ID (PhilSys)",
+        frontIdImageUrl: forgedPass.idImageUrl,
+        backIdImageUrl: `secure://image/blood_connect_private/${userId}/id_back/b.jpg`,
+      }));
+    await test(
+      "User cannot write a passed-ID record onto their ID",
+      () => updateDoc(doc(db(userId), "id_verifications", userId), { identityCheck: forgedPass }),
+      false
+    );
+    await test(
+      "PRC admin cannot write a passed-ID record either",
+      () => updateDoc(doc(db(adminId), "id_verifications", userId), { identityCheck: forgedPass }),
+      false
+    );
+
+    // ------------------------------------------------------------------
+    // 2026-11-29: forging the passed-ID record. The face step trusts only
+    // id_check_results/{uid} (no rule: backend only). The display copy on
+    // id_verifications cannot be written by a client either.
+    // ------------------------------------------------------------------
+    const trustedPass = { ...forgedPass, userId, idFaceFound: true, idType: "Driver's License" };
+    for (const [who, uid] of [["User", userId], ["Another user", otherId], ["PRC admin", adminId]]) {
+      await seed();
+      await testEnv.withSecurityRulesDisabled((context) =>
+        setDoc(doc(context.firestore(), "id_check_results", userId), trustedPass));
+      await test(
+        `${who} cannot read the trusted ID-check result`,
+        () => getDoc(doc(db(uid), "id_check_results", userId)),
+        false
+      );
+      await test(
+        `${who} cannot overwrite the trusted ID-check result`,
+        () => setDoc(doc(db(uid), "id_check_results", userId), trustedPass),
+        false
+      );
+      await test(
+        `${who} cannot update the trusted ID-check result`,
+        () => updateDoc(doc(db(uid), "id_check_results", userId), { passed: true }),
+        false
+      );
+      await test(
+        `${who} cannot delete the trusted ID-check result`,
+        () => deleteDoc(doc(db(uid), "id_check_results", userId)),
+        false
+      );
+    }
+    await seed();
+    await test(
+      "User cannot create a trusted ID-check result for themselves",
+      () => setDoc(doc(db(userId), "id_check_results", userId), trustedPass),
+      false
+    );
+    await test(
+      "User cannot list trusted ID-check results",
+      () => getDocs(collection(db(userId), "id_check_results")),
+      false
+    );
+
+    // Forging at create time: a brand-new ID submission carrying a passed
+    // record is refused; the same submission without it is allowed.
+    const newSubmission = {
+      userId, status: "submitted", idType: "Driver's License",
+      frontIdImageUrl: `secure://image/blood_connect_private/${userId}/id_front/a.jpg`,
+      backIdImageUrl: `secure://image/blood_connect_private/${userId}/id_back/b.jpg`,
+    };
+    await seed();
+    await test(
+      "User cannot create an ID submission that carries a passed-ID record",
+      () => setDoc(doc(db(userId), "id_verifications", userId),
+        { ...newSubmission, identityCheck: forgedPass }),
+      false
+    );
+    await seed();
+    await test(
+      "User can create the same ID submission without it",
+      () => setDoc(doc(db(userId), "id_verifications", userId), newSubmission),
+      true
+    );
+
+    // ------------------------------------------------------------------
+    // 2026-11-29: the full name is locked once the account is verified
+    // (only PRC may correct it); before that the owner may edit it.
+    // ------------------------------------------------------------------
+    async function seedVerified(verified) {
+      await seed();
+      await testEnv.withSecurityRulesDisabled((context) =>
+        updateDoc(doc(context.firestore(), "users", userId), {
+          fullName: "Test User", faceVerified: verified,
+        }));
+    }
+    await seedVerified(false);
+    await test(
+      "Unverified owner can change their full name",
+      () => updateDoc(doc(db(userId), "users", userId), { fullName: "Test M. User" }),
+      true
+    );
+    await seedVerified(true);
+    await test(
+      "Verified owner cannot change their full name (update)",
+      () => updateDoc(doc(db(userId), "users", userId), { fullName: "Someone Else" }),
+      false
+    );
+    await seedVerified(true);
+    await test(
+      "Verified owner cannot change their full name (set with merge)",
+      () => setDoc(doc(db(userId), "users", userId), { fullName: "Someone Else" }, { merge: true }),
+      false
+    );
+    await seedVerified(true);
+    await test(
+      "Verified owner cannot remove their full name",
+      () => updateDoc(doc(db(userId), "users", userId), { fullName: deleteField() }),
+      false
+    );
+    await seedVerified(true);
+    await test(
+      "Verified owner cannot slip a name change into another edit",
+      () => updateDoc(doc(db(userId), "users", userId),
+        { phoneNumber: "09171234567", fullName: "Someone Else" }),
+      false
+    );
+    await seedVerified(true);
+    await test(
+      "Verified owner can still edit other profile fields",
+      () => updateDoc(doc(db(userId), "users", userId), { phoneNumber: "09171234567" }),
+      true
+    );
+    await seedVerified(true);
+    await test(
+      "Verified owner may save the same name unchanged",
+      () => updateDoc(doc(db(userId), "users", userId), { fullName: "Test User" }),
+      true
+    );
+    await seedVerified(true);
+    await test(
+      "PRC admin can correct a verified user's name",
+      () => updateDoc(doc(db(adminId), "users", userId), { fullName: "Test A. User" }),
+      true
+    );
+    await seedVerified(true);
+    await test(
+      "Another user cannot change a verified user's name",
+      () => updateDoc(doc(db(otherId), "users", userId), { fullName: "Someone Else" }),
+      false
     );
 
     console.log("\n--- TEST SUMMARY ---");

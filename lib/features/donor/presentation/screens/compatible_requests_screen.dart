@@ -88,7 +88,7 @@ class BloodRequestLists {
 ///
 /// Requests with the donor's blood type are listed under "Matched Blood
 /// Requests" and open [BloodRequestDetailScreen], where the donor offers via
-/// [DonorRepositoryImpl.offerToDonate]. Other blood types are shown
+/// [DonationApi.respond] with an available donation. Other blood types are shown
 /// read-only with a lock: firestore.rules reject offers on them.
 class CompatibleRequestsScreen extends StatefulWidget {
   const CompatibleRequestsScreen({

@@ -32,6 +32,20 @@ String historyReference(String prefix, String docId, DateTime? date) {
   return '$prefix-$ymd-$short';
 }
 
+final _requestNumberPattern = RegExp(r'^BR-\d{4}-\d{6}$');
+
+/// The request's ID as everyone sees it: its stored request number
+/// `BR-YYYY-NNNNNN` (assigned once by blood_connect_backend, the same on
+/// the app, the admin portal and the donor card). Until the backend has
+/// assigned it (a few seconds after submission) the older
+/// `BR-YYYYMMDD-XXX` reference is shown.
+String requestReference(String docId, DateTime? createdAt, dynamic number) {
+  final value = number is String ? number.trim() : '';
+  return _requestNumberPattern.hasMatch(value)
+      ? value
+      : historyReference('BR', docId, createdAt);
+}
+
 String? _text(dynamic value) {
   if (value == null) return null;
   final s = value.toString().trim();
@@ -61,6 +75,7 @@ class RequestHistoryEntry {
     this.neededBy,
     this.reason,
     this.fulfillment,
+    this.requestNumber,
   });
 
   /// Request statuses that belong in History rather than Activity.
@@ -89,6 +104,9 @@ class RequestHistoryEntry {
   /// closed before release records existed (shown as before, no count).
   final FulfillmentProgress? fulfillment;
 
+  /// BR-YYYY-NNNNNN (see [requestReference]).
+  final String? requestNumber;
+
   /// Fulfilled with fewer units released than requested (closing short).
   bool get isPartiallyFulfilled =>
       status == RequestStatus.fulfilled && (fulfillment?.isPartial ?? false);
@@ -101,7 +119,7 @@ class RequestHistoryEntry {
   String get statusLabel =>
       isClosedShort ? fulfillment!.closingLabel : RequestStatus.label(status);
 
-  String get reference => historyReference('BR', id, createdAt);
+  String get reference => requestReference(id, createdAt, requestNumber);
 
   /// "A+ · 1 unit"
   String get summary => '$bloodType · ${unitsLabel(units)}';
@@ -129,6 +147,7 @@ class RequestHistoryEntry {
 
     return RequestHistoryEntry(
       id: id,
+      requestNumber: _text(data['requestNumber']),
       status: status,
       bloodType: _text(data['bloodType']) ?? '—',
       units: _units(data['unitsRequired'] ?? data['unitsNeeded']),

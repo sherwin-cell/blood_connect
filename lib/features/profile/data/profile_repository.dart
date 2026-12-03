@@ -10,7 +10,7 @@ import '../domain/user_profile_model.dart';
 /// Personal details the user may change from Edit Profile.
 class PersonalInfoUpdate {
   const PersonalInfoUpdate({
-    required this.fullName,
+    this.fullName,
     required this.phoneNumber,
     this.birthDate,
     this.gender,
@@ -21,7 +21,9 @@ class PersonalInfoUpdate {
     this.province,
   });
 
-  final String fullName;
+  /// Null leaves `fullName` untouched: it is locked once the account is
+  /// verified (firestore.rules), so a verified user's save never sends it.
+  final String? fullName;
   final String phoneNumber;
 
   /// Set only for the one-time entry on an older account with no saved
@@ -55,8 +57,9 @@ class PersonalInfoUpdate {
     String? clean(String? v) =>
         (v == null || v.trim().isEmpty) ? null : v.trim();
     final b = birthDate;
+    final name = fullName;
     final data = <String, Object>{
-      'fullName': fullName.trim(),
+      if (name != null) 'fullName': name.trim(),
       'phoneNumber': phoneNumber.trim(),
     };
     void put(String key, String? value) =>

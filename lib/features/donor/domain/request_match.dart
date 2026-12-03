@@ -5,13 +5,13 @@ import '../../blood_request/domain/request_progress.dart';
 
 /// Where donor matching stands for one approved blood request.
 enum MatchState {
-  /// PRC confirmed at least one donor (or marked the request matched).
+  /// PRC assigned at least one donor (or marked the request matched).
   matched,
 
-  /// Donors offered and are waiting for PRC review.
+  /// Donors responded and are waiting for PRC review.
   inProgress,
 
-  /// No donor has offered yet.
+  /// No donor has responded yet.
   noMatch,
 }
 
@@ -21,42 +21,46 @@ DateTime? _date(dynamic v) {
   return null;
 }
 
-/// A donor PRC confirmed for a request, as the requester may see them:
-/// an anonymised code and blood type only. Never the donor's name,
-/// contact, photo or account ID.
+/// A donor assigned to a request, as the requester may see them (Official
+/// Workflow §4.6): an anonymised code, blood type and matching or donation
+/// status. Never the donor's name, contact, photo or account ID.
+///
+/// Read from blood_requests/{id}.matchedDonors, which blood_connect_backend
+/// (notifications/matched_donors.py) builds from the offers PRC confirmed.
+/// Requesters cannot read offers themselves (firestore.rules, W21).
 class MatchedDonor {
   const MatchedDonor({
-    required this.offerId,
     required this.code,
     required this.bloodType,
     required this.donated,
+    this.bloodTypeConfirmed = false,
     this.confirmedAt,
     this.donatedAt,
   });
 
-  factory MatchedDonor.fromOffer(String offerId, Map<String, dynamic> data) {
-    final blood = (data['donorBloodType'] ?? data['requestBloodType'] ?? '—')
-        .toString()
-        .trim()
-        .toUpperCase();
+  factory MatchedDonor.fromEntry(Map<String, dynamic> data) {
+    final blood = (data['bloodType'] ?? '—').toString().trim().toUpperCase();
     return MatchedDonor(
-      offerId: offerId,
-      code: donorCode(data['donorCode']),
+      code: donorCode(data['code']),
       bloodType: blood.isEmpty ? '—' : blood,
-      donated:
-          data['status']?.toString().trim().toLowerCase() ==
-          OfferStatus.donated,
-      confirmedAt: _date(data['approvedAt']),
+      donated: data['status']?.toString().trim().toLowerCase() == donatedStatus,
+      bloodTypeConfirmed: data['bloodTypeConfirmed'] == true,
+      confirmedAt: _date(data['confirmedAt']),
       donatedAt: _date(data['donatedAt']),
     );
   }
 
-  final String offerId;
+  /// matchedDonors[].status values (backend matched_donors.py).
+  static const matchedStatus = 'matched';
+  static const donatedStatus = 'donated';
 
   /// The PRC-assigned code, e.g. "DNR-0023", or null while PRC has not
   /// assigned one yet.
   final String? code;
   final String bloodType;
+
+  /// The type comes from PRC's blood typing of the donation (§3.4, §4.6).
+  final bool bloodTypeConfirmed;
   final bool donated;
   final DateTime? confirmedAt;
   final DateTime? donatedAt;
@@ -82,27 +86,30 @@ class MatchedDonor {
   }
 }
 
-/// An approved blood request with its PRC-confirmed donors.
+/// An approved blood request with the donors assigned to it.
 class RequestMatch {
-  RequestMatch(
-    this.request,
-    List<MapEntry<String, Map<String, dynamic>>> offers,
-  ) : donors = [
-        for (final o in offers)
-          if (OfferStatus.isConfirmed(o.value['status']?.toString()))
-            MatchedDonor.fromOffer(o.key, o.value),
+  RequestMatch(this.request)
+    : donors = [
+        for (final entry in _list(request.data['matchedDonors']))
+          MatchedDonor.fromEntry(entry),
       ]..sort(_byConfirmed),
-      pendingOffers = offers
-          .where(
-            (o) =>
-                o.value['status']?.toString().trim().toLowerCase() ==
-                OfferStatus.pending,
-          )
-          .length;
+      pendingResponses = _count(request.data['pendingDonorResponses']);
 
   final RequestProgress request;
   final List<MatchedDonor> donors;
-  final int pendingOffers;
+
+  /// Donor responses still waiting for PRC (a count only; who they are is
+  /// never shown to the requester).
+  final int pendingResponses;
+
+  static List<Map<String, dynamic>> _list(dynamic value) => [
+    if (value is List)
+      for (final e in value)
+        if (e is Map) Map<String, dynamic>.from(e),
+  ];
+
+  static int _count(dynamic value) =>
+      value is num && value > 0 ? value.toInt() : 0;
 
   /// Statuses PRC reached after approving the request: the ones listed in
   /// Matched Donors.
@@ -125,13 +132,22 @@ class RequestMatch {
 
   String get status => request.status;
 
+  /// PRC approved the request but has not authorized donor matching yet
+  /// (Official Workflow §2.2 B): donors are not asked until it does.
+  /// Requests approved before this existed have no donorMatching.
+  bool get awaitingMatchingAuthorization {
+    final matching = request.data['donorMatching'];
+    return matching is Map &&
+        matching['status']?.toString().trim().toLowerCase() != 'authorized';
+  }
+
   MatchState get state {
     if (donors.isNotEmpty ||
         status == RequestStatus.matched ||
         status == RequestStatus.fulfilled) {
       return MatchState.matched;
     }
-    return pendingOffers > 0 ? MatchState.inProgress : MatchState.noMatch;
+    return pendingResponses > 0 ? MatchState.inProgress : MatchState.noMatch;
   }
 
   /// PRC fulfilled the request, or every confirmed donor has donated.

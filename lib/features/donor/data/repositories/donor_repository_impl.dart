@@ -61,96 +61,28 @@ class DonorRepositoryImpl {
   Stream<Map<String, dynamic>?> watchDonor(String uid) =>
       _firestore.collection('donors').doc(uid).snapshots().map((d) => d.data());
 
-  // ================================================================
-  // OFFER TO DONATE
-  // ================================================================
+  /// The donor's donations PRC confirmed available for matching
+  /// (Official Workflow §3.6), oldest first, each with its `id`.
+  Stream<List<Map<String, dynamic>>> watchAvailableDonations(String uid) =>
+      _firestore
+          .collection('donations')
+          .where('userId', isEqualTo: uid)
+          .where('availabilityStatus', isEqualTo: 'available')
+          .snapshots()
+          .map(
+            (s) => s.docs.map((d) => {'id': d.id, ...d.data()}).toList()
+              ..sort(
+                (a, b) => '${a['collectionDate']}'.compareTo(
+                  '${b['collectionDate']}',
+                ),
+              ),
+          );
 
-  /// Creates an offer from the signed-in approved donor for an open
-  /// request. The only way the app creates offers.
-  ///
-  /// Name, contact and blood type come from the donor's own application,
-  /// and request details from the anonymised summary. firestore.rules
-  /// re-check eligibility, the request status, the blood type and that the
-  /// donor is not the requester.
-  Future<void> offerToDonate({
-    required String requestId,
-    required String donorId,
-  }) async {
-    if (requestId.trim().isEmpty) {
-      throw Exception('Missing blood request ID.');
-    }
-    if (donorId.trim().isEmpty) {
-      throw Exception('Missing donor ID.');
-    }
+  // Offers are created only by blood_connect_backend (POST
+  // /api/donations/respond, DonationApi): the donor responds with an
+  // already-collected donation (Official Workflow §4.4). The old "offer to
+  // donate" promise is closed in firestore.rules.
 
-    final donorData = (await _firestore.collection('donors').doc(donorId).get())
-        .data();
-    if (donorData == null) {
-      throw Exception('Your donor record could not be found.');
-    }
-    final blockingReason = DonorEligibility.blockingReason(donorData);
-    if (blockingReason != null) {
-      throw Exception(blockingReason);
-    }
-    final donorBloodType = (donorData['bloodType'] ?? '')
-        .toString()
-        .trim()
-        .toUpperCase();
-
-    final summaryData =
-        (await _firestore.collection('request_summaries').doc(requestId).get())
-            .data();
-    if (summaryData == null) {
-      throw Exception('This blood request is no longer available.');
-    }
-    final summary = RequestSummary.fromFirestore(requestId, summaryData);
-    if (!summary.isOpen) {
-      throw Exception(
-        'This blood request is no longer available for donation offers.',
-      );
-    }
-    if (summary.bloodType.isEmpty || summary.bloodType != donorBloodType) {
-      throw Exception(
-        'Your blood type does not exactly match this blood request.',
-      );
-    }
-
-    final offersRef = _firestore
-        .collection('blood_requests')
-        .doc(requestId)
-        .collection('offers');
-
-    final existingOffer = await offersRef
-        .where('donorId', isEqualTo: donorId)
-        .where('status', whereIn: OfferStatus.active)
-        .limit(1)
-        .get();
-    if (existingOffer.docs.isNotEmpty) {
-      throw Exception(
-        'You have already submitted an active offer for this request.',
-      );
-    }
-
-    // No donor name or contact here: the requester can read their request's
-    // offers, and donors stay anonymous to requesters. PRC reads the
-    // donor's details from donors/{donorId} (firestore.rules refuses
-    // offers that carry them).
-    await offersRef.add({
-      'requestId': requestId,
-      'donorId': donorId,
-      'donorBloodType': donorBloodType,
-      ...summary.offerFields(),
-      'status': OfferStatus.pending,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-  }
-
-  // ================================================================
-  // WITHDRAW OFFER
-  // ================================================================
-
-  /// Lets a donor withdraw an offer that PRC has not completed yet.
-  /// The offer is kept (not deleted) so PRC can see the history.
   Future<void> withdrawOffer({
     required String requestId,
     required String offerId,

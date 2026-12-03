@@ -4,6 +4,7 @@ import 'package:blood_connect/core/constants/statuses.dart';
 import 'package:blood_connect/features/profile/domain/user_profile_model.dart';
 import 'package:blood_connect/features/verification/domain/entities/request_id_verification_data.dart';
 import 'package:blood_connect/features/verification/domain/repositories/i_verification_repository.dart';
+import 'package:blood_connect/features/verification/domain/services/id_profile_matcher.dart';
 import 'package:blood_connect/features/verification/presentation/verification_gate.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,6 +39,15 @@ class _FakeVerificationRepository implements IVerificationRepository {
     required String userId,
     required RequestIdVerificationData data,
   }) async => throw UnimplementedError();
+
+  @override
+  Future<IdProfileCheckResult> checkIdAgainstProfile({
+    required String userId,
+    required String frontIdPath,
+  }) async => IdProfileCheckResult.match;
+
+  @override
+  Future<void> withdrawIdSubmission(String userId) async {}
 }
 
 UserProfile _profile({required bool faceVerified}) => UserProfile(

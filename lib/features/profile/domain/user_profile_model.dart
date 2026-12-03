@@ -39,6 +39,12 @@ class UserProfile {
       (faceVerificationResult == FaceVerificationResult.failed ||
           faceVerificationResult == FaceVerificationResult.rejectedByAdmin);
 
+  /// Member ID, e.g. BC-2026-000001. Assigned once by the backend after
+  /// registration and never changed; null until assigned.
+  final String? memberId;
+  final int? registrationYear;
+  final int? memberSequence;
+
   final bool profileCompleted;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -61,6 +67,9 @@ class UserProfile {
     this.notificationPreferences = const NotificationPreferences(),
     this.faceVerified = false,
     this.faceVerificationResult,
+    this.memberId,
+    this.registrationYear,
+    this.memberSequence,
     this.profileCompleted = false,
     this.createdAt,
     this.updatedAt,
@@ -68,12 +77,10 @@ class UserProfile {
 
   bool get isVerified => faceVerified;
 
-  /// Member code shown on cards, e.g. BC-IB1WA.
-  String get memberCode {
-    final id = uid.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
-    if (id.isEmpty) return 'BC-00000';
-    return 'BC-${id.length >= 5 ? id.substring(0, 5) : id.padRight(5, '0')}';
-  }
+  bool get hasMemberId => memberId != null && memberId!.trim().isNotEmpty;
+
+  /// What to show where the Member ID appears (profile header, home card).
+  String get memberIdLabel => hasMemberId ? memberId! : 'Member ID pending';
 
   /// The picture to show for this user: their photo, else the selfie.
   String? get avatarUrl {
@@ -139,6 +146,13 @@ class UserProfile {
       ),
       faceVerified: faceVerified,
       faceVerificationResult: faceVerificationResult,
+      memberId: json['memberId'] is String ? json['memberId'] as String : null,
+      registrationYear: json['registrationYear'] is int
+          ? json['registrationYear'] as int
+          : null,
+      memberSequence: json['memberSequence'] is int
+          ? json['memberSequence'] as int
+          : null,
       profileCompleted:
           (json['profileCompleted'] ?? json['isProfileComplete']) as bool? ??
           false,

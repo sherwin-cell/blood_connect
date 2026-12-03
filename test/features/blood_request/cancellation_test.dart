@@ -10,8 +10,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// X2 (Chapter 3, Sprint 9): requesters cancel directly until PRC commits
-/// blood; after that they send a cancellation request that PRC reviews.
+/// W8 (Official Workflow §2.3, §9): every cancellation is a request that PRC
+/// reviews. The request shows "cancellation_requested" until PRC confirms
+/// (cancelled) or declines (back to its previous status).
 void main() {
   Map<String, dynamic> request(String status, [Map<String, dynamic>? extra]) =>
       {
@@ -23,7 +24,7 @@ void main() {
         ...?extra,
       };
 
-  group('When PRC review is needed (same table as rules and admin)', () {
+  group('What PRC has already committed (same table as admin)', () {
     final cases =
         <(String, Map<String, dynamic>, List<CancellationReviewReason>)>[
           ('nothing committed', request('active'), []),
@@ -86,9 +87,39 @@ void main() {
     for (final (label, data, reasons) in cases) {
       test(label, () {
         expect(RequestCancellation.reviewReasons(data), reasons);
-        expect(RequestCancellation.needsReview(data), reasons.isNotEmpty);
       });
     }
+  });
+
+  group('cancellation_requested status (W8)', () {
+    test('may be asked from every in-progress status, not twice', () {
+      for (final s in [
+        'pending',
+        'approved',
+        'active',
+        'matched',
+        'ready_for_pickup',
+      ]) {
+        expect(RequestStatus.canBeCancelled(s), isTrue, reason: s);
+      }
+      expect(RequestStatus.canBeCancelled('cancellation_requested'), isFalse);
+      expect(RequestStatus.canBeCancelled('fulfilled'), isFalse);
+      expect(RequestStatus.canBeCancelled('cancelled'), isFalse);
+    });
+
+    test('still in progress (Activity, one request at a time)', () {
+      expect(RequestStatus.isInProgress('cancellation_requested'), isTrue);
+      expect(RequestProgress.showInActivity('cancellation_requested'), isTrue);
+      expect(RequestStatus.isOpenToDonors('cancellation_requested'), isFalse);
+      expect(
+        RequestStatus.listedForDonors.contains('cancellation_requested'),
+        isFalse,
+      );
+      expect(
+        RequestStatus.label('cancellation_requested'),
+        'Cancellation requested',
+      );
+    });
   });
 
   group('Cancellation request states', () {
@@ -100,6 +131,15 @@ void main() {
     };
 
     test('pending only while the request is in progress', () {
+      expect(
+        RequestCancellation.pending(
+          request('cancellation_requested', {
+            'cancellationRequest': {...pending, 'previousStatus': 'matched'},
+          }),
+        )?.reason,
+        'Transferred',
+      );
+      // Asked before W8: status unchanged, still pending until PRC decides.
       expect(
         RequestCancellation.pending(
           request('matched', {'cancellationRequest': pending}),
@@ -152,12 +192,16 @@ void main() {
     test('Activity chip and callout while PRC reviews', () {
       final p = RequestProgress.fromFirestore(
         'r1',
-        request('matched', {'cancellationRequest': pending}),
+        request('cancellation_requested', {
+          'cancellationRequest': {...pending, 'previousStatus': 'matched'},
+        }),
       );
       expect(p.chipLabel, 'Cancellation Requested');
       expect(p.tone, ProgressTone.amber);
       expect(p.calloutTitle, 'Cancellation Requested');
-      expect(p.calloutMessage, contains('stays open until PRC decides'));
+      expect(p.calloutMessage, contains('cancelled only after PRC confirms'));
+      expect(p.calloutMessage, contains('Donors cannot respond'));
+      expect(p.canCancel, isFalse);
     });
   });
 
@@ -165,7 +209,6 @@ void main() {
     Future<void> pump(
       WidgetTester tester,
       Map<String, dynamic> data, {
-      List<String>? direct,
       List<String>? asked,
     }) async {
       tester.view.physicalSize = const Size(1200, 3600);
@@ -177,8 +220,6 @@ void main() {
             requestId: 'r1',
             userId: 'u1',
             request: Stream.value(data),
-            offers: Stream.value(const []),
-            cancel: (reason) async => direct?.add(reason),
             requestCancellation: (reason) async => asked?.add(reason),
             onBackToActivity: (_) {},
           ),
@@ -197,21 +238,33 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('nothing committed: direct cancellation', (tester) async {
-      final direct = <String>[];
+    testWidgets('nothing committed: still asks PRC (no direct cancel)', (
+      tester,
+    ) async {
       final asked = <String>[];
-      await pump(tester, request('active'), direct: direct, asked: asked);
-      expect(find.text('Cancel Request'), findsWidgets);
+      await pump(tester, request('active'), asked: asked);
+      expect(find.text('Request Cancellation'), findsOneWidget);
+      // Nothing committed yet: no "PRC has already" list on the card.
       expect(find.byKey(const Key('cancellation-review-notice')), findsNothing);
 
       await chooseReasonAndSubmit(tester);
-      expect(direct, [CancellationReasons.bloodAvailable]);
-      expect(asked, isEmpty);
-      expect(find.text('Request Cancelled'), findsOneWidget);
+      expect(asked, [CancellationReasons.bloodAvailable]);
+      expect(find.text('Cancellation Request Sent'), findsOneWidget);
+      expect(find.text('Request Cancelled'), findsNothing);
+      expect(find.text('Waiting for PRC'), findsOneWidget);
     });
 
-    testWidgets('blood committed: asks PRC, explains why', (tester) async {
-      final direct = <String>[];
+    testWidgets('pending request: still asks PRC', (tester) async {
+      final asked = <String>[];
+      await pump(tester, request('pending'), asked: asked);
+      await chooseReasonAndSubmit(tester);
+      expect(asked, [CancellationReasons.bloodAvailable]);
+      expect(find.text('Cancellation Request Sent'), findsOneWidget);
+    });
+
+    testWidgets('blood committed: asks PRC, lists what PRC committed', (
+      tester,
+    ) async {
       final asked = <String>[];
       await pump(
         tester,
@@ -219,7 +272,6 @@ void main() {
           'matchedDonorCodes': ['DNR-0001'],
           'prcStock': {'reservedUnits': 1},
         }),
-        direct: direct,
         asked: asked,
       );
       expect(
@@ -243,20 +295,22 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(asked, [CancellationReasons.bloodAvailable]);
-      expect(direct, isEmpty);
       expect(find.text('Cancellation Request Sent'), findsOneWidget);
       expect(find.text('Waiting for PRC'), findsOneWidget);
     });
 
-    testWidgets('pending: shows the request, no cancel button', (tester) async {
+    testWidgets('under review: shows the request, no cancel button', (
+      tester,
+    ) async {
       await pump(
         tester,
-        request('matched', {
+        request('cancellation_requested', {
           'cancellationRequest': {
             'reason': 'Transferred to another hospital',
             'status': 'pending',
             'requestedBy': 'u1',
             'requestedAt': Timestamp.fromDate(DateTime(2026, 11, 25, 8)),
+            'previousStatus': 'matched',
           },
         }),
       );

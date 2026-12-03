@@ -1,29 +1,46 @@
 import 'package:intl/intl.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../../../core/theme/app_theme.dart';
 import './post_request_step3_screen.dart';
 import '../widgets/step_indicator.dart';
 import '../../../../core/constants/statuses.dart';
 import '../../../help/presentation/help_guides_screen.dart';
+import '../../domain/blood_components.dart';
+import '../../../../core/widgets/date_pickers.dart';
 
 class PostRequestStep2Screen extends StatefulWidget {
   final String patientName;
+
+  /// The patient's name as entered: firstName, middleName (may be empty),
+  /// lastName. [patientName] is the same name as "First Middle Last".
+  final Map<String, String> patientNameParts;
   final int patientAge;
   final String patientBirthday;
   final String patientSex;
   final String contactNumber;
   final String relativeName;
+
+  /// The contact person's name as entered: firstName, middleName (may be empty), lastName.
+  final Map<String, String> relativeNameParts;
   final String relationship;
+
+  /// Who picks up the blood: by ("representative" | "someone_else"),
+  /// name, firstName, middleName, lastName, contactNumber.
+  final Map<String, String> bloodPickup;
 
   const PostRequestStep2Screen({
     super.key,
     required this.patientName,
+    this.patientNameParts = const {},
     required this.patientAge,
     required this.patientBirthday,
     required this.patientSex,
     required this.contactNumber,
     required this.relativeName,
+    this.relativeNameParts = const {},
     required this.relationship,
+    this.bloodPickup = const {},
   });
 
   @override
@@ -33,12 +50,30 @@ class PostRequestStep2Screen extends StatefulWidget {
 class _PostRequestStep2ScreenState extends State<PostRequestStep2Screen> {
   final _formKey = GlobalKey<FormState>();
   String? _selectedBloodType;
-  String? _selectedUnits;
-  String? _selectedComponent = 'Whole Blood';
+  String? _selectedComponent;
   String _urgency = RequestUrgency.normal;
   DateTime? _neededByDate;
-  final _hemoglobinController = TextEditingController();
+  // Optional (Official Workflow §4.3: "Required Time, when specified").
+  TimeOfDay? _neededByTime;
+
+  String get _neededByTimeText => _neededByTime == null
+      ? ''
+      : '${_neededByTime!.hour.toString().padLeft(2, '0')}:'
+            '${_neededByTime!.minute.toString().padLeft(2, '0')}';
+
+  Future<void> _pickNeededByTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: _neededByTime ?? const TimeOfDay(hour: 8, minute: 0),
+      helpText: 'Blood needed by (time)',
+    );
+    if (picked != null) setState(() => _neededByTime = picked);
+  }
+
   final _notesController = TextEditingController();
+  // Typed by the requester (whole number, 1 to BloodComponents.maxUnits;
+  // the Firestore rules allow the same range).
+  final _unitsController = TextEditingController();
 
   final List<String> _bloodTypes = [
     'A+',
@@ -50,19 +85,11 @@ class _PostRequestStep2ScreenState extends State<PostRequestStep2Screen> {
     'O+',
     'O-',
   ];
-  final List<String> _unitsOptions = ['1', '2', '3', '4', '5', 'Others'];
-  final List<String> _components = [
-    'Whole Blood',
-    'Red Blood Cells',
-    'Platelets',
-    'Plasma',
-    'Cryoprecipitate',
-  ];
 
   @override
   void dispose() {
-    _hemoglobinController.dispose();
     _notesController.dispose();
+    _unitsController.dispose();
     super.dispose();
   }
 
@@ -76,10 +103,31 @@ class _PostRequestStep2ScreenState extends State<PostRequestStep2Screen> {
       );
       return;
     }
-    if (_selectedUnits == null) {
+    final units = int.tryParse(_unitsController.text.trim());
+    if (units == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Please select units needed'),
+          content: Text('Please enter the number of units needed'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+    if (units < 1 || units > BloodComponents.maxUnits) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Units needed must be from 1 to ${BloodComponents.maxUnits}',
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+    if (_selectedComponent == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please select the blood component'),
           backgroundColor: Colors.red,
         ),
       );
@@ -100,18 +148,21 @@ class _PostRequestStep2ScreenState extends State<PostRequestStep2Screen> {
       MaterialPageRoute(
         builder: (context) => PostRequestStep3Screen(
           patientName: widget.patientName,
+          patientNameParts: widget.patientNameParts,
           patientAge: widget.patientAge,
           patientBirthday: widget.patientBirthday,
           patientSex: widget.patientSex,
           contactNumber: widget.contactNumber,
           relativeName: widget.relativeName,
+          relativeNameParts: widget.relativeNameParts,
           relationship: widget.relationship,
+          bloodPickup: widget.bloodPickup,
           bloodType: _selectedBloodType!,
-          unitsRequired: int.tryParse(_selectedUnits!.replaceAll('+', '')) ?? 1,
-          component: _selectedComponent ?? 'Whole Blood',
-          hemoglobin: _hemoglobinController.text.trim(),
+          unitsRequired: units,
+          component: _selectedComponent!,
           urgency: _urgency,
           neededByDate: _neededByDate!,
+          neededByTime: _neededByTimeText,
           notes: _notesController.text.trim(),
         ),
       ),
@@ -120,12 +171,11 @@ class _PostRequestStep2ScreenState extends State<PostRequestStep2Screen> {
 
   Future<void> _pickNeededByDate() async {
     final today = DateUtils.dateOnly(DateTime.now());
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _neededByDate ?? today,
-      firstDate: today,
-      lastDate: today.add(const Duration(days: 90)),
-      helpText: 'Blood needed by',
+    final picked = await showNeededByPicker(
+      context,
+      initialDate: _neededByDate,
+      maxDays: 90,
+      today: today,
     );
     if (picked != null) {
       setState(() => _neededByDate = picked);
@@ -186,7 +236,9 @@ class _PostRequestStep2ScreenState extends State<PostRequestStep2Screen> {
                           ),
                           SizedBox(height: 2),
                           Text(
-                            'Specify the exact blood parameters and clinical components needed.',
+                            'Enter the blood type, units and blood '
+                            'component written on your Blood Request Form, '
+                            'and when the blood is needed.',
                             style: TextStyle(
                               color: Colors.black54,
                               fontSize: 11,
@@ -201,7 +253,7 @@ class _PostRequestStep2ScreenState extends State<PostRequestStep2Screen> {
               ),
               const SizedBox(height: 16),
               const Text(
-                'Blood Details & Lab Specs',
+                'Blood Details',
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 13,
@@ -241,32 +293,36 @@ class _PostRequestStep2ScreenState extends State<PostRequestStep2Screen> {
                     const SizedBox(height: 16),
 
                     // 2. Units Needed
-                    DropdownButtonFormField<String>(
+                    TextFormField(
                       key: const ValueKey('unitsField'),
-                      initialValue: _selectedUnits,
-                      decoration: _inputDecoration(
-                        'Units Needed',
-                        Icons.list_alt_outlined,
-                      ),
-                      hint: const Text('Select number of units'),
-                      items: _unitsOptions
-                          .map(
-                            (u) => DropdownMenuItem(value: u, child: Text(u)),
-                          )
-                          .toList(),
-                      onChanged: (val) => setState(() => _selectedUnits = val),
+                      controller: _unitsController,
+                      keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.done,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(2),
+                      ],
+                      decoration:
+                          _inputDecoration(
+                            'Units Needed',
+                            Icons.list_alt_outlined,
+                          ).copyWith(
+                            hintText:
+                                'Enter number of units (1-${BloodComponents.maxUnits})',
+                          ),
                     ),
                     const SizedBox(height: 16),
 
-                    // 3. Component
+                    // 3. Blood Component
                     DropdownButtonFormField<String>(
+                      key: const ValueKey('componentField'),
                       initialValue: _selectedComponent,
                       decoration: _inputDecoration(
                         'Blood Component',
                         Icons.science_outlined,
                       ),
-                      hint: const Text('Select component type'),
-                      items: _components
+                      hint: const Text('Select blood component'),
+                      items: BloodComponents.all
                           .map(
                             (c) => DropdownMenuItem(value: c, child: Text(c)),
                           )
@@ -276,17 +332,7 @@ class _PostRequestStep2ScreenState extends State<PostRequestStep2Screen> {
                     ),
                     const SizedBox(height: 16),
 
-                    // 4. Latest Hemoglobin / Hematocrit
-                    TextFormField(
-                      controller: _hemoglobinController,
-                      decoration: _inputDecoration(
-                        'Latest Hemoglobin / Hematocrit (e.g., 9.5 g/dL)',
-                        Icons.medical_services_outlined,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-
-                    // 5. Urgency
+                    // 4. Urgency
                     const Text(
                       'Urgency',
                       style: TextStyle(
@@ -322,7 +368,7 @@ class _PostRequestStep2ScreenState extends State<PostRequestStep2Screen> {
                     ),
                     const SizedBox(height: 16),
 
-                    // 6. Needed by date
+                    // 5. Needed by date
                     InkWell(
                       key: const ValueKey('neededByField'),
                       onTap: _pickNeededByDate,
@@ -340,6 +386,40 @@ class _PostRequestStep2ScreenState extends State<PostRequestStep2Screen> {
                                 ).format(_neededByDate!),
                           style: TextStyle(
                             color: _neededByDate == null
+                                ? Colors.grey.shade600
+                                : Colors.black87,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // 6. Required time (optional)
+                    InkWell(
+                      key: const ValueKey('neededByTimeField'),
+                      onTap: _pickNeededByTime,
+                      borderRadius: BorderRadius.circular(8),
+                      child: InputDecorator(
+                        decoration:
+                            _inputDecoration(
+                              'Time Needed (optional)',
+                              Icons.schedule_outlined,
+                            ).copyWith(
+                              suffixIcon: _neededByTime == null
+                                  ? null
+                                  : IconButton(
+                                      tooltip: 'Clear time',
+                                      icon: const Icon(Icons.close, size: 18),
+                                      onPressed: () =>
+                                          setState(() => _neededByTime = null),
+                                    ),
+                            ),
+                        child: Text(
+                          _neededByTime == null
+                              ? 'Any time that day'
+                              : _neededByTime!.format(context),
+                          style: TextStyle(
+                            color: _neededByTime == null
                                 ? Colors.grey.shade600
                                 : Colors.black87,
                           ),
@@ -369,7 +449,9 @@ class _PostRequestStep2ScreenState extends State<PostRequestStep2Screen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Precise component and blood specification details accelerate donor matching.',
+                        'Enter the units and blood component exactly as '
+                        'written on your BRF. PRC checks them against the BRF '
+                        'when they review your request.',
                         style: TextStyle(
                           color: Colors.amber.shade900,
                           fontSize: 11,

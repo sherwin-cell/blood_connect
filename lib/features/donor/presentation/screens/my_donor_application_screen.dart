@@ -2,6 +2,10 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import '../../domain/donor_screening_questions.dart';
+import '../widgets/donation_status_section.dart';
+import '../widgets/donor_appointment_section.dart';
+import '../widgets/donor_cancellation_section.dart';
+import '../../../../core/constants/statuses.dart';
 
 /// Shown on the review screen before submission (Official Workflow §3.1).
 const String donorApplicationReadOnlyWarning =
@@ -96,18 +100,10 @@ class _ApplicationBody extends StatelessWidget {
     'email': 'Email',
   };
 
-  String _status() {
-    final raw =
-        (data['applicationStatus'] ?? data['donorStatus'] ?? data['status'] ??
-                'pending')
-            .toString()
-            .trim();
-    if (raw.isEmpty) return 'Pending';
-    return raw
-        .split('_')
-        .map((w) => w.isEmpty ? w : w[0].toUpperCase() + w.substring(1))
-        .join(' ');
-  }
+  String _status() => DonorStatus.label(
+    (data['applicationStatus'] ?? data['donorStatus'] ?? data['status'])
+        ?.toString(),
+  );
 
   static String _text(dynamic v) {
     if (v == null) return '—';
@@ -133,8 +129,7 @@ class _ApplicationBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final answers = (data['eligibilityAnswers'] as Map?) ?? const {};
     final hasId =
-        _text(data['frontIdImageUrl']) != '—' ||
-        data['idVerification'] != null;
+        _text(data['frontIdImageUrl']) != '—' || data['idVerification'] != null;
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -142,8 +137,10 @@ class _ApplicationBody extends StatelessWidget {
         _Card(
           child: Row(
             children: [
-              const Icon(Icons.assignment_outlined,
-                  color: MyDonorApplicationScreen.donorGreen),
+              const Icon(
+                Icons.assignment_outlined,
+                color: MyDonorApplicationScreen.donorGreen,
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -171,6 +168,17 @@ class _ApplicationBody extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
+        // Donation Completed, or a deferral, from PRC's last visit (§3.6).
+        DonationStatusSection(data: data),
+        if (data['lastDonationDate'] != null || data['lastScreening'] != null)
+          const SizedBox(height: 12),
+        // Walk in, or book one of PRC's slots (§3.3); approved only.
+        if (_status() == DonorStatus.label(DonorStatus.approved) &&
+            (data['donorActivationStatus'] ?? '').toString() !=
+                'withdrawn') ...[
+          DonorAppointmentSection(data: data),
+          const SizedBox(height: 12),
+        ],
         Container(
           key: const Key('donor-application-read-only-notice'),
           padding: const EdgeInsets.all(12),
@@ -213,8 +221,14 @@ class _ApplicationBody extends StatelessWidget {
           child: Column(
             children: [
               _Row('Blood Type (declared)', _text(data['bloodType'])),
-              _Row('Available to donate', _yesNo(data['selfReportedAvailable'])),
-              _Row('Last donation', _text(data['selfReportedLastDonationDate'])),
+              _Row(
+                'Available to donate',
+                _yesNo(data['selfReportedAvailable']),
+              ),
+              _Row(
+                'Last donation',
+                _text(data['selfReportedLastDonationDate']),
+              ),
             ],
           ),
         ),
@@ -250,11 +264,14 @@ class _ApplicationBody extends StatelessWidget {
         _Card(
           child: _Row(
             'Government ID',
-            hasId
-                ? 'Attached from Account Verification'
-                : 'No ID attached',
+            hasId ? 'Attached from Account Verification' : 'No ID attached',
           ),
         ),
+        const SizedBox(height: 16),
+        // At the bottom, after the application details: ask PRC to cancel
+        // (or the state of that request, §3.2, W12); an active donor's
+        // Pause / Stop being a donor is shown here as well.
+        DonorCancellationSection(data: data),
         const SizedBox(height: 24),
       ],
     );

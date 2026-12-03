@@ -7,14 +7,27 @@ class SplashScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
+    return Scaffold(
+      backgroundColor: Colors.white,
       body: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.bloodtype, size: 80, color: Colors.red),
-            SizedBox(height: 24),
-            CircularProgressIndicator(color: Colors.red),
+            Image.asset(
+              'assets/images/blood_connect_logo.png',
+              width: 180,
+              height: 180,
+              fit: BoxFit.contain,
+            ),
+            const SizedBox(height: 32),
+            const SizedBox(
+              width: 28,
+              height: 28,
+              child: CircularProgressIndicator(
+                strokeWidth: 3,
+                color: Color(0xFFDC2626),
+              ),
+            ),
           ],
         ),
       ),

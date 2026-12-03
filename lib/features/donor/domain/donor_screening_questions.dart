@@ -33,10 +33,7 @@ const List<MapEntry<int, String>> donorScreeningQuestions = [
     8,
     '8. Had jaundice, hepatitis, or personal contact with a person who had hepatitis?',
   ),
-  MapEntry(
-    9,
-    '9. Taken prohibited drugs (orally, by nose, or by injection)?',
-  ),
+  MapEntry(9, '9. Taken prohibited drugs (orally, by nose, or by injection)?'),
   MapEntry(
     10,
     '10. Had a positive test for the HIV virus, Hepatitis virus, Syphilis, or Malaria?',

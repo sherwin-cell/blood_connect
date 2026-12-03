@@ -5,6 +5,8 @@
 /// migrating the documents that already use it.
 library;
 
+import 'package:cloud_firestore/cloud_firestore.dart' show Timestamp;
+
 /// `blood_requests/{id}.status`
 ///
 /// Lifecycle: pending → approved/active → matched → ready_for_pickup →
@@ -28,6 +30,12 @@ abstract final class RequestStatus {
   /// matched until every unit is released.
   static const readyForPickup = 'ready_for_pickup';
 
+  /// The requester asked to cancel; PRC is reviewing it (Official Workflow
+  /// §2.3). `cancellationRequest.previousStatus` holds the status PRC
+  /// restores if it declines. Becomes [cancelled] only after PRC confirms.
+  /// Donors cannot respond while it is under review.
+  static const cancellationRequested = 'cancellation_requested';
+
   /// Blood was received; request is closed.
   static const fulfilled = 'fulfilled';
 
@@ -48,8 +56,9 @@ abstract final class RequestStatus {
   /// new donors (`request_summaries.acceptingOffers`, Step 4).
   static const listedForDonors = [approved, active, readyForPickup];
 
-  /// Requests that are still in progress; a user may only have one.
-  static const inProgress = [
+  /// Statuses the requester may ask PRC to cancel from. Must match
+  /// `cancellableRequestStatuses()` in `firestore.rules`.
+  static const cancellable = [
     pending,
     approved,
     active,
@@ -57,15 +66,21 @@ abstract final class RequestStatus {
     readyForPickup,
   ];
 
+  /// Requests that are still in progress; a user may only have one. A
+  /// request under cancellation review is still in progress until PRC
+  /// decides.
+  static const inProgress = [...cancellable, cancellationRequested];
+
   static bool isOpenToDonors(String? status) =>
       openToDonors.contains(status?.trim().toLowerCase());
 
   static bool isInProgress(String? status) =>
       inProgress.contains(status?.trim().toLowerCase());
 
-  /// The requester may cancel any request that is still in progress.
-  /// Must match the cancel rule in `firestore.rules`.
-  static bool canBeCancelled(String? status) => isInProgress(status);
+  /// The requester may ask PRC to cancel a request that is still in
+  /// progress and not already under cancellation review.
+  static bool canBeCancelled(String? status) =>
+      cancellable.contains(status?.trim().toLowerCase());
 
   /// Short label for status chips.
   static String label(String? status) {
@@ -74,11 +89,15 @@ abstract final class RequestStatus {
         return 'Pending review';
       case approved:
       case active:
-        return 'Open to donors';
+        // Official Workflow name. Donors see the request only after PRC
+        // authorizes donor matching (blood_requests.donorMatching).
+        return 'Approved';
       case matched:
         return 'Donor matched';
       case readyForPickup:
         return 'Ready for pickup';
+      case cancellationRequested:
+        return 'Cancellation requested';
       case fulfilled:
         return 'Fulfilled';
       case cancelled:
@@ -132,6 +151,10 @@ abstract final class OfferStatus {
   /// approved the requester's cancellation (X2).
   static const closedByCancellation = 'request_cancelled';
 
+  /// offers/{id}.rejectionReason when the backend closed the offer because
+  /// its request no longer exists (deleted).
+  static const closedByRemoval = 'request_removed';
+
   static bool isClosedByCancellation(String? status, String? rejectionReason) =>
       status?.trim().toLowerCase() == rejected &&
       rejectionReason?.trim().toLowerCase() == closedByCancellation;
@@ -145,6 +168,9 @@ abstract final class OfferStatus {
       case legacyAccepted:
         return 'Confirmed by PRC';
       case rejected:
+        if (rejectionReason?.trim().toLowerCase() == closedByRemoval) {
+          return 'No longer available';
+        }
         return isClosedByCancellation(status, rejectionReason)
             ? 'Request cancelled'
             : 'Not selected';
@@ -167,6 +193,38 @@ abstract final class DonorEligibility {
   static bool canDonate(Map<String, dynamic> donor, {DateTime? today}) =>
       blockingReason(donor, today: today) == null;
 
+  /// Why the donor cannot open Blood Requests (Matching Center), or null.
+  ///
+  /// Official Workflow §4.3: the donor views matching requests AFTER a
+  /// donation is recorded, so the rest period after donating
+  /// (`nextEligibleDonationDate`, `isAvailableForDonation` false) must not
+  /// block this; it only blocks booking a new visit. Whether the donor has an
+  /// available donation to respond with is checked on the list and request
+  /// screens (DonorOfferState).
+  static String? matchingBlockReason(Map<String, dynamic> donor) {
+    final status = donor['donorStatus']?.toString().trim().toLowerCase();
+    if (status != DonorStatus.approved || donor['isDonor'] != true) {
+      return 'Your donor application must be approved by PRC first.';
+    }
+    if ((donor['donorActivationStatus'] ?? '').toString() == 'withdrawn') {
+      return 'You are no longer an active donor.';
+    }
+    final pause = donor['donorPause'];
+    if (pause is Map && pause['paused'] == true) {
+      final until = pause['until'];
+      final end = until is Timestamp ? until.toDate() : null;
+      if (end == null || end.isAfter(DateTime.now())) {
+        return 'You paused donating. Resume donating on My Donor Application '
+            'to respond to blood requests.';
+      }
+    }
+    final withdrawal = donor['withdrawalRequest'];
+    if (withdrawal is Map && withdrawal['status'] == 'pending') {
+      return 'Your request to stop being a donor is with PRC-Sorsogon.';
+    }
+    return null;
+  }
+
   /// Shown when PRC has not recorded a valid next eligible date.
   static const missingDateReason =
       'PRC has not recorded your next donation date yet. Please contact '
@@ -185,6 +243,20 @@ abstract final class DonorEligibility {
     }
     if (donor['isAvailableForDonation'] != true) {
       return 'You are currently marked unavailable for donation.';
+    }
+    // The donor's own pause, or a request to stop being a donor.
+    final pause = donor['donorPause'];
+    if (pause is Map && pause['paused'] == true) {
+      final until = pause['until'];
+      final end = until is Timestamp ? until.toDate() : null;
+      if (end == null || end.isAfter(DateTime.now())) {
+        return 'You paused donating. Resume donating on My Donor Application '
+            'to respond to blood requests.';
+      }
+    }
+    final withdrawal = donor['withdrawalRequest'];
+    if (withdrawal is Map && withdrawal['status'] == 'pending') {
+      return 'Your request to stop being a donor is with PRC-Sorsogon.';
     }
     final next = nextEligibleDate(donor);
     if (next == null) return missingDateReason;
@@ -233,6 +305,23 @@ abstract final class DonorStatus {
   static const pending = 'pending';
   static const approved = 'approved';
   static const rejected = 'rejected';
+
+  /// The applicant asked PRC to cancel; PRC is reviewing (Official
+  /// Workflow §3.2, W12). cancellationRequest.previousStatus is restored if
+  /// PRC declines.
+  static const cancellationRequested = 'cancellation_requested';
+
+  /// PRC confirmed the applicant's cancellation request.
+  static const cancelled = 'cancelled';
+
+  static String label(String? status) => switch (status?.trim().toLowerCase()) {
+    pending => 'Pending review',
+    approved => 'Approved',
+    rejected => 'Rejected',
+    cancellationRequested => 'Cancellation requested',
+    cancelled => 'Cancelled',
+    _ => 'Pending review',
+  };
 }
 
 /// `id_verifications/{id}.status`

@@ -78,13 +78,32 @@ class _HomeDashboardState extends State<HomeDashboard> {
           appBar: AppBar(
             backgroundColor: Colors.transparent,
             elevation: 0,
-            title: const Text(
-              'Blood-Connect',
-              style: TextStyle(
-                color: Colors.black87,
-                fontWeight: FontWeight.bold,
-                fontSize: 20,
-              ),
+            title: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Image.asset(
+                  'assets/images/logo-removebg-preview.png',
+                  width: 32,
+                  height: 32,
+                  fit: BoxFit.contain,
+                ),
+                const SizedBox(width: 8),
+                RichText(
+                  text: const TextSpan(
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20),
+                    children: [
+                      TextSpan(
+                        text: 'Blood-',
+                        style: TextStyle(color: AppColors.primaryRed),
+                      ),
+                      TextSpan(
+                        text: 'Connect',
+                        style: TextStyle(color: Colors.black87),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
             actions: [
               NotificationBellButton(userId: user.uid),

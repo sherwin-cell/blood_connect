@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../../domain/entities/id_submission_failure.dart';
 import '../../domain/entities/request_id_verification_data.dart';
 import '../../domain/repositories/i_verification_repository.dart';
+import '../../domain/services/id_profile_matcher.dart';
 import '../../../../core/constants/statuses.dart';
 
 /// Manages the one-time ID submission flow.
@@ -23,11 +25,15 @@ class RequestIdVerificationProvider extends ChangeNotifier {
   String? _errorMessage;
   String? _verificationStatus;
   bool _statusLoaded = false;
+  IdProfileCheckResult? _idCheck;
 
   RequestIdVerificationData get data => _data;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
   String? get verificationStatus => _verificationStatus;
+
+  /// Result of the last on-device profile-to-ID check (null before one ran).
+  IdProfileCheckResult? get idCheck => _idCheck;
 
   /// Kept for compatibility with existing UI. This now means only that
   /// an ID was submitted, NOT that the account is fully verified.
@@ -144,10 +150,21 @@ class RequestIdVerificationProvider extends ChangeNotifier {
     return _data;
   }
 
+  /// Why the last [confirmAndSubmit] failed (null after a success).
+  IdSubmissionFailure? get submissionFailure => _submissionFailure;
+  IdSubmissionFailure? _submissionFailure;
+
+  bool _fail(IdSubmissionFailure failure) {
+    _submissionFailure = failure;
+    _errorMessage = failure.message;
+    return false;
+  }
+
   Future<bool> confirmAndSubmit() async {
     if (_isLoading) return false;
     _setLoading(true);
     _errorMessage = null;
+    _submissionFailure = null;
     try {
       if (!_statusLoaded) {
         _verificationStatus = _normalizeStatus(
@@ -159,23 +176,46 @@ class RequestIdVerificationProvider extends ChangeNotifier {
         // No new upload is needed; existing ID will be reused.
         return true;
       }
-      _data = _data.copyWith(submittedAt: DateTime.now());
-      await repository.saveOrUpdateIdSubmission(userId: userId, data: _data);
-      // Reload from Firestore rather than assuming a successful write
-      // means an approved/verified account.
-      final savedStatus = _normalizeStatus(
-        await repository.getIdVerificationStatus(userId),
-      );
-      if (savedStatus != IdVerificationStatus.submitted) {
-        throw StateError('ID submission could not be confirmed.');
+      // No ID number is typed: the backend reads it from the stored photo.
+      final frontPath = _data.frontIdImage;
+      if (frontPath == null || frontPath.isEmpty) {
+        return _fail(IdSubmissionFailure.frontPhotoMissing);
       }
+
+      // The ID must belong to the profile's owner. Checked here first so a
+      // mismatched ID is never uploaded or submitted; the backend checks it
+      // again on the stored photo before it can verify the account.
+      try {
+        _idCheck = await repository.checkIdAgainstProfile(
+          userId: userId,
+          frontIdPath: frontPath,
+        );
+      } catch (e, stackTrace) {
+        debugPrint('ID text check failed: $e\n$stackTrace');
+        _idCheck = null;
+        return _fail(IdSubmissionFailure.idUnreadable);
+      }
+      if (!_idCheck!.passed) {
+        return _fail(switch (_idCheck!) {
+          IdProfileCheckResult.unreadable => IdSubmissionFailure.idUnreadable,
+          IdProfileCheckResult.profileIncomplete =>
+            IdSubmissionFailure.profileIncomplete,
+          _ => IdSubmissionFailure.idMismatch,
+        });
+      }
+
+      _data = _data.copyWith(submittedAt: DateTime.now());
+      // Uploads the photos, saves the record and confirms it on the server
+      // (not the local view, which can lag behind the save). Saving it is
+      // not identity approval: the backend still checks the ID.
+      await repository.saveOrUpdateIdSubmission(userId: userId, data: _data);
       _verificationStatus = IdVerificationStatus.submitted;
       notifyListeners();
       return true;
     } catch (e, stackTrace) {
-      debugPrint('ID submission failed: $e\n$stackTrace');
-      _errorMessage = 'Failed to submit ID. Please retry.';
-      return false;
+      final failure = IdSubmissionFailure.fromError(e);
+      debugPrint('ID submission failed (${failure.name}): $e\n$stackTrace');
+      return _fail(failure);
     } finally {
       _setLoading(false);
     }

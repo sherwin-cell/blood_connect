@@ -11,7 +11,10 @@ class MemberCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = profile?.fullName ?? 'Ana Santos';
-    final String memberId = profile?.memberCode ?? 'BC-00000';
+    // Assigned by the backend after registration (BC-YYYY-000001).
+    final String memberId = (profile?.hasMemberId ?? false)
+        ? profile!.memberId!
+        : 'Pending';
 
     return Container(
       width: double.infinity,

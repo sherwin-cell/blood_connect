@@ -7,12 +7,23 @@ requests, donor applications and donor matching.
 
 Identity verification (`POST /api/verification/face`) and the private ID /
 Blood Request Form uploads (`POST /api/files/{kind}`) go to
-`blood_connect_backend`. Its address is set at build time, never hard-coded:
+`blood_connect_backend`.
+
+Debug builds use `http://127.0.0.1:8000` by default. With the phone on USB,
+forward the port once per connection, then run normally:
+
+```bash
+adb reverse tcp:8000 tcp:8000   # phone's 127.0.0.1:8000 -> this PC's backend
+flutter run
+```
+
+This goes over the cable, so it also works when the router keeps the phone
+and PC apart on Wi-Fi. To use another address, pass it at build time:
 
 ```bash
 # Android emulator -> backend on this PC
 flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000
-# Real phone on the same Wi-Fi -> use the PC's LAN IP
+# Real phone over Wi-Fi -> the PC's LAN IP (same band, no AP isolation)
 flutter run --dart-define=API_BASE_URL=http://192.168.1.10:8000
 ```
 
@@ -21,7 +32,7 @@ Plain `http://` works only in debug and profile builds
 HTTPS-only (`usesCleartextTraffic="false"`), so they need the deployed
 backend's `https://` URL.
 
-Without it the app still runs, but face verification and ID / BRF uploads
+A release build without `API_BASE_URL` still runs, but face verification and ID / BRF uploads
 report that they are not set up. Verification order is enforced: valid ID
 first, then selfie.
 

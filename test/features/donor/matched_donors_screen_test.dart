@@ -1,3 +1,4 @@
+import 'package:blood_connect/features/blood_request/domain/request_progress.dart';
 import 'package:blood_connect/features/donor/domain/request_match.dart';
 import 'package:blood_connect/features/donor/presentation/screens/matched_donor_detail_screen.dart';
 import 'package:blood_connect/features/donor/presentation/screens/matched_donors_screen.dart';
@@ -8,23 +9,40 @@ import 'package:flutter_test/flutter_test.dart';
 Timestamp _ts(int day, [int hour = 9]) =>
     Timestamp.fromDate(DateTime(2026, 11, day, hour));
 
+// Requests as the requester reads them: the backend's anonymised
+// matchedDonors / pendingDonorResponses (W21), never the offers.
+final _matchedRequest = <String, dynamic>{
+  'userId': 'u1',
+  'status': 'matched',
+  'bloodType': 'A+',
+  'unitsRequired': 2,
+  'hospitalName': 'Sorsogon Provincial Hospital',
+  'createdAt': _ts(15),
+  'reviewedAt': _ts(15, 11),
+  'matchedDonors': [
+    {
+      'code': 'DNR-0023',
+      'bloodType': 'A+',
+      'status': 'matched',
+      'confirmedAt': _ts(16, 10),
+      'donatedAt': null,
+    },
+  ],
+  'pendingDonorResponses': 0,
+};
+
 final _requests = <MapEntry<String, Map<String, dynamic>>>[
-  MapEntry('reqMatched', {
-    'userId': 'u1',
-    'status': 'matched',
-    'bloodType': 'A+',
-    'unitsRequired': 2,
-    'hospitalName': 'Sorsogon Provincial Hospital',
-    'createdAt': _ts(15),
-    'reviewedAt': _ts(15, 11),
-  }),
+  MapEntry('reqMatched', _matchedRequest),
   MapEntry('reqPending', {
     'userId': 'u1',
     'status': 'active',
     'bloodType': 'O-',
     'unitsRequired': 1,
     'createdAt': _ts(14),
+    'matchedDonors': <Map<String, dynamic>>[],
+    'pendingDonorResponses': 1,
   }),
+  // Approved, no donor has responded (fields not written yet).
   MapEntry('reqNone', {
     'userId': 'u1',
     'status': 'approved',
@@ -41,35 +59,13 @@ final _requests = <MapEntry<String, Map<String, dynamic>>>[
   }),
 ];
 
-final _offers = <String, List<MapEntry<String, Map<String, dynamic>>>>{
-  'reqMatched': [
-    MapEntry('offer1', {
-      'status': 'approved',
-      'donorId': 'secretUid',
-      'donorName': 'Maria Santos',
-      'donorContact': '09171234567',
-      'donorBloodType': 'A+',
-      'donorCode': 'DNR-0023',
-      'approvedAt': _ts(16, 10),
-    }),
-  ],
-  // PRC confirmed the donor but no code has been stored yet.
-  'reqNoCode': [
-    MapEntry('offer3', {
-      'status': 'approved',
-      'donorId': 'secretUid2',
-      'donorBloodType': 'O+',
-      'approvedAt': _ts(16, 11),
-    }),
-  ],
-  'reqPending': [
-    MapEntry('offer2', {'status': 'pending', 'donorName': 'Jose Rizal'}),
-  ],
-  'reqNone': [],
-};
-
-Stream<List<MapEntry<String, Map<String, dynamic>>>> _offersFor(String id) =>
-    Stream.value(_offers[id] ?? const []);
+Widget _detail(Map<String, dynamic> request, [String id = 'reqMatched']) =>
+    MaterialApp(
+      home: MatchedDonorDetailScreen(
+        requestId: id,
+        request: Stream.value(request),
+      ),
+    );
 
 void main() {
   test('donor code is only ever a stored PRC code, never made up', () {
@@ -83,16 +79,33 @@ void main() {
       expect(MatchedDonor.donorCode(stored), isNull, reason: '$stored');
     }
 
-    final pending = MatchedDonor.fromOffer('offer3', {'status': 'approved'});
+    final pending = MatchedDonor.fromEntry({'status': 'matched'});
     expect(pending.code, isNull);
     expect(pending.hasCode, isFalse);
     expect(pending.displayCode, MatchedDonor.pendingCodeLabel);
 
-    final assigned = MatchedDonor.fromOffer('offer1', {
-      'status': 'approved',
-      'donorCode': 'DNR-0023',
+    final assigned = MatchedDonor.fromEntry({
+      'status': 'matched',
+      'code': 'DNR-0023',
     });
     expect(assigned.displayCode, 'DNR-0023');
+  });
+
+  test('match state comes from the anonymised fields only', () {
+    RequestMatch of(Map<String, dynamic> data) =>
+        RequestMatch(RequestProgress.fromFirestore('r', data));
+
+    expect(of(_matchedRequest).state, MatchState.matched);
+    expect(of(_requests[1].value).state, MatchState.inProgress);
+    expect(of(_requests[2].value).state, MatchState.noMatch);
+    // Junk in the fields is ignored rather than crashing.
+    final junk = of({
+      'status': 'active',
+      'matchedDonors': 'oops',
+      'pendingDonorResponses': -2,
+    });
+    expect(junk.donors, isEmpty);
+    expect(junk.pendingResponses, 0);
   });
 
   testWidgets('lists approved requests with their match state', (tester) async {
@@ -101,7 +114,6 @@ void main() {
         home: MatchedDonorsScreen(
           userId: 'u1',
           requests: Stream.value(_requests),
-          offersFor: _offersFor,
         ),
       ),
     );
@@ -113,22 +125,29 @@ void main() {
     expect(find.text('Matching in Progress'), findsOneWidget);
     expect(find.text('No Match Yet'), findsOneWidget);
     expect(find.textContaining('AB+'), findsNothing);
-    expect(find.textContaining('Maria'), findsNothing);
-    expect(find.textContaining('Jose'), findsNothing);
+  });
+
+  testWidgets('tapping a request opens its detail', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MatchedDonorsScreen(
+          userId: 'u1',
+          requests: Stream.value(_requests),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('A+ • 2 units'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('DNR-0023'), findsOneWidget);
+    expect(find.text('Blood Type: A+'), findsOneWidget);
   });
 
   testWidgets('detail shows only the anonymised donor and the timeline', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: MatchedDonorDetailScreen(
-          requestId: 'reqMatched',
-          request: Stream.value(_requests.first.value),
-          offers: _offersFor('reqMatched'),
-        ),
-      ),
-    );
+    await tester.pumpWidget(_detail(_matchedRequest));
     await tester.pumpAndSettle();
 
     expect(find.text('Donor Matched'), findsNWidgets(2)); // pill + step
@@ -143,32 +162,26 @@ void main() {
       find.text('You cannot chat, contact, or respond to the donor.'),
       findsOneWidget,
     );
-    expect(find.textContaining('Maria'), findsNothing);
-    expect(find.textContaining('0917'), findsNothing);
-    expect(find.textContaining('secretUid'), findsNothing);
     expect(find.byIcon(Icons.chat_bubble_outline), findsNothing);
     expect(find.byIcon(Icons.call), findsNothing);
   });
 
   testWidgets('fulfilled request shows Donation Completed', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: MatchedDonorDetailScreen(
-          requestId: 'reqMatched',
-          request: Stream.value({
-            ..._requests.first.value,
-            'status': 'fulfilled',
-            'fulfilledAt': _ts(18),
-          }),
-          offers: Stream.value([
-            MapEntry('offer1', {
-              ..._offers['reqMatched']!.first.value,
-              'status': 'donated',
-              'donatedAt': _ts(17),
-            }),
-          ]),
-        ),
-      ),
+      _detail({
+        ..._matchedRequest,
+        'status': 'fulfilled',
+        'fulfilledAt': _ts(18),
+        'matchedDonors': [
+          {
+            'code': 'DNR-0023',
+            'bloodType': 'A+',
+            'status': 'donated',
+            'confirmedAt': _ts(16, 10),
+            'donatedAt': _ts(17),
+          },
+        ],
+      }),
     );
     await tester.pumpAndSettle();
 
@@ -181,13 +194,12 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: MatchedDonorDetailScreen(
-          requestId: 'reqNoCode',
-          request: Stream.value(_requests.first.value),
-          offers: _offersFor('reqNoCode'),
-        ),
-      ),
+      _detail({
+        ..._matchedRequest,
+        'matchedDonors': [
+          {'code': null, 'bloodType': 'O+', 'status': 'matched'},
+        ],
+      }, 'reqNoCode'),
     );
     await tester.pumpAndSettle();
 
@@ -199,6 +211,16 @@ void main() {
     expect(find.text('Blood Type: O+'), findsOneWidget);
     // No made-up DNR code anywhere on screen.
     expect(find.textContaining('DNR-'), findsNothing);
-    expect(find.textContaining('secretUid'), findsNothing);
+  });
+
+  testWidgets('waiting responses show a count, never who responded', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_detail(_requests[1].value, 'reqPending'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Matching in Progress'), findsWidgets);
+    expect(find.textContaining('1 donor has'), findsOneWidget);
+    expect(find.textContaining('DNR-'), findsNothing);
   });
 }

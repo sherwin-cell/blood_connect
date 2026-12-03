@@ -8,29 +8,56 @@ import '../../../../core/services/firestore_service.dart';
 import '../../../verification/domain/entities/request_id_verification_data.dart';
 import '../widgets/step_indicator.dart';
 import '../../../../core/constants/statuses.dart';
+import '../../../../core/widgets/person_name_fields.dart';
 
 class PostRequestStep4Screen extends StatefulWidget {
   final String patientName;
+
+  /// The patient's name as entered: firstName, middleName (may be empty),
+  /// lastName. [patientName] is the same name as "First Middle Last".
+  final Map<String, String> patientNameParts;
   final int patientAge;
   final String patientBirthday;
   final String patientSex;
   final String contactNumber;
   final String relativeName;
+
+  /// The contact person's name as entered: firstName, middleName (may be empty), lastName.
+  final Map<String, String> relativeNameParts;
   final String relationship;
+
+  /// Who picks up the blood: by ("representative" | "someone_else"),
+  /// name, firstName, middleName, lastName, contactNumber.
+  final Map<String, String> bloodPickup;
 
   final String bloodType;
   final int unitsRequired;
   final String component;
-  final String hemoglobin;
 
   final String urgency;
   final DateTime neededByDate;
+
+  /// Required time (optional, "HH:mm", Philippine time), shown on the
+  /// donor card when specified (Official Workflow §4.3 #8).
+  final String neededByTime;
+
+  /// The hospital's municipality in Sorsogon (donor card General Location).
+  final String hospitalMunicipality;
   final String notes;
 
   final String hospitalName;
   final String attendingPhysician;
+
+  /// The attending physician's name as entered: firstName, middleName (may be empty), lastName.
+  final Map<String, String> attendingPhysicianParts;
   final String clinicalDiagnosis;
   final String requestingPhysician;
+
+  /// The requesting physician's name as entered: firstName, middleName (may be empty), lastName.
+  final Map<String, String> requestingPhysicianParts;
+
+  /// The requesting physician's PRC license number.
+  final String requestingPhysicianLicense;
 
   final String brfFileName;
   final String brfFileUrl;
@@ -39,23 +66,30 @@ class PostRequestStep4Screen extends StatefulWidget {
   const PostRequestStep4Screen({
     super.key,
     required this.patientName,
+    this.patientNameParts = const {},
     required this.patientAge,
     required this.patientBirthday,
     required this.patientSex,
     required this.contactNumber,
     required this.relativeName,
+    this.relativeNameParts = const {},
     required this.relationship,
+    this.bloodPickup = const {},
     required this.bloodType,
     required this.unitsRequired,
     required this.component,
-    required this.hemoglobin,
     required this.urgency,
     required this.neededByDate,
+    this.neededByTime = '',
+    this.hospitalMunicipality = '',
     required this.notes,
     required this.hospitalName,
     required this.attendingPhysician,
+    this.attendingPhysicianParts = const {},
     required this.clinicalDiagnosis,
     required this.requestingPhysician,
+    this.requestingPhysicianParts = const {},
+    this.requestingPhysicianLicense = '',
     required this.brfFileName,
     required this.brfFileUrl,
     required this.otherInfo,
@@ -186,7 +220,7 @@ class _PostRequestStep4ScreenState extends State<PostRequestStep4Screen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'BRF PDF is missing. Please go back and upload the BRF again.',
+            'BRF image is missing. Please go back and upload the BRF again.',
           ),
           backgroundColor: Colors.red,
         ),
@@ -250,19 +284,39 @@ class _PostRequestStep4ScreenState extends State<PostRequestStep4Screen> {
 
           // Patient information
           'patientName': widget.patientName,
+          // Every name is also stored split as entered (First / Middle /
+          // Last); the full-name fields keep "First Middle Last".
+          ...PersonName.fields('patient', widget.patientNameParts),
+          ...PersonName.fields('relative', widget.relativeNameParts),
+          ...PersonName.fields(
+            'attendingPhysician',
+            widget.attendingPhysicianParts,
+          ),
+          ...PersonName.fields(
+            'requestingPhysician',
+            widget.requestingPhysicianParts,
+          ),
           'patientAge': widget.patientAge,
           'patientBirthday': widget.patientBirthday,
           'patientSex': widget.patientSex,
           'contactNumber': widget.contactNumber,
           'relativeName': widget.relativeName,
           'relationship': widget.relationship,
+          // Who picks up the blood from PRC (representative or someone else).
+          if (widget.bloodPickup.isNotEmpty)
+            'bloodPickup': {
+              for (final e in widget.bloodPickup.entries)
+                if (e.value.isNotEmpty) e.key: e.value,
+            },
 
           // Blood details
           'bloodType': widget.bloodType,
+          // Entered by the requester from the BRF (Official Workflow §2.1).
+          // PRC confirms them against the BRF before approving
+          // (unitsConfirmedAt, admin portal).
           'unitsRequired': widget.unitsRequired,
           'unitsNeeded': widget.unitsRequired,
           'component': widget.component,
-          'hemoglobin': widget.hemoglobin,
 
           // Request details
           'urgency': widget.urgency,
@@ -272,9 +326,18 @@ class _PostRequestStep4ScreenState extends State<PostRequestStep4Screen> {
 
           // Hospital / medical information
           'hospitalName': widget.hospitalName,
+          // General Location on the donor card: municipality + province.
+          if (widget.hospitalMunicipality.isNotEmpty) ...{
+            'hospitalMunicipality': widget.hospitalMunicipality,
+            'hospitalProvince': 'Sorsogon',
+          },
+          if (widget.neededByTime.isNotEmpty)
+            'neededByTime': widget.neededByTime,
           'attendingPhysician': widget.attendingPhysician,
           'clinicalDiagnosis': widget.clinicalDiagnosis,
           'requestingPhysician': widget.requestingPhysician,
+          if (widget.requestingPhysicianLicense.isNotEmpty)
+            'requestingPhysicianLicense': widget.requestingPhysicianLicense,
 
           // BRF
           'brfFileName': widget.brfFileName,
@@ -445,12 +508,25 @@ class _PostRequestStep4ScreenState extends State<PostRequestStep4Screen> {
 
                       _buildInfoRow('Sex', widget.patientSex),
 
-                      _buildInfoRow('Contact Number', widget.contactNumber),
+                      _buildInfoRow(
+                        'Representative',
+                        widget.relationship == 'Self'
+                            ? '${widget.relativeName} (the patient)'
+                            : '${widget.relativeName} (${widget.relationship})',
+                      ),
 
                       _buildInfoRow(
-                        'Relative / Contact Person',
-                        '${widget.relativeName} (${widget.relationship})',
+                        'Representative Contact',
+                        widget.contactNumber,
                       ),
+
+                      if ((widget.bloodPickup['name'] ?? '').isNotEmpty)
+                        _buildInfoRow(
+                          'Picks Up the Blood',
+                          widget.bloodPickup['by'] == 'someone_else'
+                              ? '${widget.bloodPickup['name']} (${widget.bloodPickup['contactNumber'] ?? ''})'
+                              : '${widget.bloodPickup['name']} (representative)',
+                        ),
                     ],
                   ),
 
@@ -466,16 +542,13 @@ class _PostRequestStep4ScreenState extends State<PostRequestStep4Screen> {
                       _buildInfoRow('Blood Type Needed', widget.bloodType),
 
                       _buildInfoRow(
-                        'Units Required',
-                        '${widget.unitsRequired}',
+                        'Units Needed',
+                        widget.unitsRequired == 1
+                            ? '1 unit'
+                            : '${widget.unitsRequired} units',
                       ),
 
                       _buildInfoRow('Blood Component', widget.component),
-
-                      _buildInfoRow(
-                        'Hemoglobin / Hematocrit',
-                        widget.hemoglobin.isEmpty ? 'N/A' : widget.hemoglobin,
-                      ),
 
                       _buildInfoRow('Urgency', widget.urgency),
 
@@ -483,6 +556,9 @@ class _PostRequestStep4ScreenState extends State<PostRequestStep4Screen> {
                         'Blood Needed By',
                         _formatDate(widget.neededByDate),
                       ),
+
+                      if (widget.neededByTime.isNotEmpty)
+                        _buildInfoRow('Time Needed', widget.neededByTime),
                     ],
                   ),
 
@@ -496,6 +572,12 @@ class _PostRequestStep4ScreenState extends State<PostRequestStep4Screen> {
                     icon: Icons.local_hospital_outlined,
                     children: [
                       _buildInfoRow('Hospital', widget.hospitalName),
+
+                      if (widget.hospitalMunicipality.isNotEmpty)
+                        _buildInfoRow(
+                          'Location',
+                          '${widget.hospitalMunicipality}, Sorsogon',
+                        ),
 
                       _buildInfoRow(
                         'Attending Physician',
@@ -511,6 +593,12 @@ class _PostRequestStep4ScreenState extends State<PostRequestStep4Screen> {
                         'Requesting Physician',
                         widget.requestingPhysician,
                       ),
+
+                      if (widget.requestingPhysicianLicense.isNotEmpty)
+                        _buildInfoRow(
+                          'PRC License Number',
+                          widget.requestingPhysicianLicense,
+                        ),
                     ],
                   ),
 
@@ -521,7 +609,7 @@ class _PostRequestStep4ScreenState extends State<PostRequestStep4Screen> {
                   // ==================================================
                   _buildSectionCard(
                     title: 'Blood Request Form',
-                    icon: Icons.picture_as_pdf_outlined,
+                    icon: Icons.image_outlined,
                     children: [
                       Container(
                         width: double.infinity,
@@ -545,7 +633,7 @@ class _PostRequestStep4ScreenState extends State<PostRequestStep4Screen> {
                               ),
 
                               child: const Icon(
-                                Icons.picture_as_pdf,
+                                Icons.image,
                                 color: Colors.green,
                                 size: 24,
                               ),
@@ -559,7 +647,7 @@ class _PostRequestStep4ScreenState extends State<PostRequestStep4Screen> {
 
                                 children: [
                                   const Text(
-                                    'BRF PDF Attached',
+                                    'BRF Image Attached',
                                     style: TextStyle(
                                       fontWeight: FontWeight.bold,
                                       color: Colors.green,
@@ -596,7 +684,7 @@ class _PostRequestStep4ScreenState extends State<PostRequestStep4Screen> {
                       const SizedBox(height: 10),
 
                       const Text(
-                        'The BRF date and other information are contained in the uploaded PDF and will be reviewed by PRC admin.',
+                        'The BRF date and other information are contained in the uploaded image and will be reviewed by PRC admin.',
                         style: TextStyle(
                           fontSize: 10,
                           color: Colors.black54,
@@ -734,7 +822,7 @@ class _PostRequestStep4ScreenState extends State<PostRequestStep4Screen> {
 
                         Expanded(
                           child: Text(
-                            'After submission, your blood request will be marked as pending and sent to Philippine Red Cross for review. Please make sure all information is correct before submitting.',
+                            'After submission, your blood request will be marked as pending and sent to PRC-Sorsogon Chapter for review. Please make sure all information is correct before submitting.',
                             style: TextStyle(
                               color: Colors.amber.shade900,
                               fontSize: 10.5,

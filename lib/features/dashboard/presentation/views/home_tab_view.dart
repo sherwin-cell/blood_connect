@@ -349,9 +349,9 @@ class HomeTabView extends StatelessWidget {
         return;
       }
 
-      // Same rule the offer uses: approved, available, past the next
-      // eligible donation date set by PRC.
-      final blockingReason = DonorEligibility.blockingReason(donorData);
+      // Approved and still taking part. The rest period after donating does
+      // not block this: donors respond with blood already collected.
+      final blockingReason = DonorEligibility.matchingBlockReason(donorData);
       if (blockingReason != null) {
         _showMatchingMessage(
           context,
@@ -361,16 +361,26 @@ class HomeTabView extends StatelessWidget {
         return;
       }
 
-      final donorBloodType = (donorData['bloodType'] ?? '')
+      // PRC-confirmed type first (set when PRC records the visit), else the
+      // type on the application. "Unknown" on the form is not a blood type.
+      final confirmedType = (donorData['confirmedBloodType'] ?? '')
           .toString()
           .trim()
           .toUpperCase();
+      final formType = (donorData['bloodType'] ?? '')
+          .toString()
+          .trim()
+          .toUpperCase();
+      final donorBloodType = confirmedType.isNotEmpty
+          ? confirmedType
+          : (formType == 'UNKNOWN' ? '' : formType);
       if (donorBloodType.isEmpty) {
         _showMatchingMessage(
           context,
           title: 'Blood Type Unavailable',
           message:
-              'Your approved donor application does not contain a blood type.',
+              'Your blood type is not known yet. PRC-Sorsogon will confirm it '
+              'when you donate.',
         );
         return;
       }

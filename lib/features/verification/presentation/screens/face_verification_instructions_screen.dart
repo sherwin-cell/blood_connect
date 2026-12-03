@@ -5,6 +5,54 @@ import '../../../../core/theme/app_theme.dart';
 import '../provider/verification_provider.dart';
 import '../screens/selfie_screen.dart';
 
+/// One selfie tip on the guide shown before the camera opens.
+typedef SelfieTip = ({IconData icon, String title, String subtitle});
+
+/// Shown before the selfie camera opens (2026-11-29): real selfies taken too
+/// close or in dim, backlit rooms were hard for the backend to detect.
+const List<SelfieTip> selfieGuidance = [
+  (
+    icon: Icons.straighten_rounded,
+    title: "Hold Your Phone at Arm's Length",
+    subtitle: "Hold your phone about an arm's length away from your face.",
+  ),
+  (
+    icon: Icons.crop_free_rounded,
+    title: 'Keep Your Whole Head in the Frame',
+    subtitle:
+        'Your entire head, from the top of your hair to your chin, '
+        'should be inside the camera frame.',
+  ),
+  (
+    icon: Icons.lightbulb_outline_rounded,
+    title: 'Face a Well-Lit Area',
+    subtitle: 'Turn toward a window or a lamp so your face is evenly lit.',
+  ),
+  (
+    icon: Icons.wb_sunny_outlined,
+    title: 'Avoid Strong Light Behind You',
+    subtitle: 'Do not stand with a bright window or lamp behind you.',
+  ),
+  (
+    icon: Icons.visibility_rounded,
+    title: 'Look Toward the Camera',
+    subtitle: 'Keep your face visible and look toward the camera.',
+  ),
+  (
+    icon: Icons.face_retouching_off_rounded,
+    title: 'Remove Anything Covering Your Face',
+    subtitle:
+        'Take off sunglasses, masks, hats or anything else that '
+        'covers your face.',
+  ),
+];
+
+/// A natural expression is fine; no particular expression is needed for the
+/// photo to match your ID.
+const String naturalExpressionNote =
+    'A natural facial expression is fine. Just follow the prompts on the '
+    'camera screen.';
+
 class FaceVerificationInstructionsScreen extends StatelessWidget {
   const FaceVerificationInstructionsScreen({super.key});
 
@@ -66,7 +114,7 @@ class FaceVerificationInstructionsScreen extends StatelessWidget {
                           ),
                           const SizedBox(height: 10),
                           const Text(
-                            'Identity Verification Steps',
+                            'Before You Take Your Selfie',
                             style: TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.bold,
@@ -76,7 +124,8 @@ class FaceVerificationInstructionsScreen extends StatelessWidget {
                           ),
                           const SizedBox(height: 2),
                           const Text(
-                            'Please follow these guidelines to complete your selfie and ID check.',
+                            'Your selfie is compared with the photo on your ID. '
+                            'These tips help the camera see your face clearly.',
                             style: TextStyle(
                               fontSize: 12,
                               color: Colors.black54,
@@ -85,38 +134,24 @@ class FaceVerificationInstructionsScreen extends StatelessWidget {
                           ),
                           const SizedBox(height: 12),
 
-                          const _InstructionTile(
-                            icon: Icons.lightbulb_outline_rounded,
-                            title: 'Good Lighting',
-                            subtitle:
-                                'Ensure your face is evenly lit. Avoid direct harsh shadows.',
-                          ),
+                          for (final (index, tip)
+                              in selfieGuidance.indexed) ...[
+                            if (index > 0) const SizedBox(height: 8),
+                            _InstructionTile(
+                              icon: tip.icon,
+                              title: tip.title,
+                              subtitle: tip.subtitle,
+                            ),
+                          ],
 
-                          const SizedBox(height: 8),
-
-                          const _InstructionTile(
-                            icon: Icons.face_rounded,
-                            title: 'Keep Face in Oval Frame',
-                            subtitle:
-                                'Position face in oval guide and stay still until review screen.',
-                          ),
-
-                          const SizedBox(height: 8),
-
-                          const _InstructionTile(
-                            icon: Icons.visibility_rounded,
-                            title: 'Remove Face Coverings',
-                            subtitle:
-                                'Take off sunglasses, hats, masks, or heavy items.',
-                          ),
-
-                          const SizedBox(height: 8),
-
-                          const _InstructionTile(
-                            icon: Icons.lock_outline_rounded,
-                            title: 'Do Not Look Away',
-                            subtitle:
-                                'Keep looking straight at the camera throughout scanning.',
+                          const SizedBox(height: 10),
+                          const Text(
+                            naturalExpressionNote,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.black54,
+                            ),
+                            textAlign: TextAlign.center,
                           ),
                         ],
                       ),

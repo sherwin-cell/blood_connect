@@ -1,5 +1,6 @@
 import 'dart:io';
 import '../entities/request_id_verification_data.dart';
+import '../services/id_profile_matcher.dart';
 
 abstract class IVerificationRepository {
   /// Check if a face exists in the captured selfie file
@@ -26,4 +27,17 @@ abstract class IVerificationRepository {
     required String userId,
     required RequestIdVerificationData data,
   });
+
+  /// Reads the front of the ID on-device and compares its name with the
+  /// user's saved profile. Quick feedback only: the backend
+  /// repeats the check on the uploaded ID (and reads its ID number there)
+  /// before verifying.
+  Future<IdProfileCheckResult> checkIdAgainstProfile({
+    required String userId,
+    required String frontIdPath,
+  });
+
+  /// Removes the user's own unverified ID submission so a different ID can
+  /// be sent (allowed by firestore.rules only while the user is unverified).
+  Future<void> withdrawIdSubmission(String userId);
 }

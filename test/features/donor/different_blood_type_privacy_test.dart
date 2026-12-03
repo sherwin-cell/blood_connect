@@ -32,6 +32,10 @@ void main() {
       'nextEligibleDonationDate': '2025-01-15',
       'bloodType': ?bloodType,
     },
+    // Donation-first matching: an available donation of the donor's type.
+    availableDonations: [
+      if (bloodType != null) {'id': 'don1', 'confirmedBloodType': bloodType},
+    ],
   );
 
   Future<void> pumpDetail(
@@ -56,13 +60,13 @@ void main() {
   }
 
   group('Request detail', () {
-    testWidgets('same blood type: hospital and Offer to Donate are shown', (
+    testWidgets('same blood type: hospital and Respond are shown', (
       tester,
     ) async {
       await pumpDetail(tester, request('r1', 'A+'), Stream.value(donor('A+')));
 
       expect(find.textContaining(hospital), findsWidgets);
-      expect(find.text('Offer to Donate'), findsOneWidget);
+      expect(find.text('Respond with My Donated Blood'), findsOneWidget);
       expect(find.byKey(const Key('refer-a-friend')), findsNothing);
       // The title is the hospital, so the ID gets its own row.
       expect(find.text('Request ID'), findsOneWidget);
@@ -75,7 +79,7 @@ void main() {
 
       expect(find.textContaining(hospital), findsNothing);
       expect(find.text('Hidden: different blood type'), findsOneWidget);
-      expect(find.text('Offer to Donate'), findsNothing);
+      expect(find.text('Respond with My Donated Blood'), findsNothing);
       expect(find.byKey(const Key('refer-a-friend')), findsOneWidget);
       // Non-identifying details stay visible.
       expect(find.text('O-'), findsWidgets);
@@ -116,13 +120,13 @@ void main() {
       expect(find.text('Checking your donor details…'), findsOneWidget);
       expect(find.textContaining('does not match'), findsNothing);
       expect(find.byKey(const Key('refer-a-friend')), findsNothing);
-      expect(find.text('Offer to Donate'), findsNothing);
+      expect(find.text('Respond with My Donated Blood'), findsNothing);
 
       pending.add(donor('A+'));
       await tester.pump();
       expect(find.textContaining(hospital), findsWidgets);
       expect(find.text('Checking your donor details…'), findsNothing);
-      expect(find.text('Offer to Donate'), findsOneWidget);
+      expect(find.text('Respond with My Donated Blood'), findsOneWidget);
     });
   });
 

@@ -39,30 +39,6 @@ service cloud.firestore {
       return f is map && f.get(key, 0) is int && f.get(key, 0) > 0 ? f.get(key, 0) : 0;
     }
 
-    function releasedUnits(data) {
-      return releasedCount(data, 'releasedFromStock') + releasedCount(data, 'releasedFromDonors');
-    }
-
-    // PRC has committed blood to the request, so cancelling it needs PRC's
-    // review (X2): a PRC-confirmed donor (matchedDonorCodes, kept even if
-    // that donor later withdrew; or status matched), a CURRENT PRC stock
-    // reservation (prcStock.reservedUnits > 0; prcStockNotices is only the
-    // notice log), blood ready for pickup, or units already released to
-    // the requester (Step 4).
-    // Same check: RequestCancellation (app), cancellationReviewReasons
-    // (admin portal).
-    function bloodCommitted(data) {
-      let stock = data.get('prcStock', null);
-      return data.get('matchedDonorCodes', []).size() > 0
-        || data.get('status', '') in ['matched', 'ready_for_pickup']
-        || (
-          stock is map
-          && stock.get('reservedUnits', 0) is number
-          && stock.get('reservedUnits', 0) > 0
-        )
-        || releasedUnits(data) > 0;
-    }
-
     // Step 4 fulfillment records on blood_requests/{id}, written only by
     // PRC (admin portal, one transaction per action) and the backend.
     function fulfillmentFields() {
@@ -104,17 +80,47 @@ service cloud.firestore {
         );
     }
 
-    // The requester's cancellation request while PRC reviews it.
-    function validNewCancellationRequest(entry) {
+    // The donor applicant's cancellation request (Official Workflow §3.2):
+    // a reason, sent now by the applicant, waiting for PRC, remembering the
+    // status to restore if PRC declines.
+    function validDonorCancellationRequest(entry, currentStatus) {
+      let required = ['reason', 'requestedAt', 'requestedBy', 'status', 'previousStatus'];
       return entry is map
-        && entry.keys().hasAll(['reason', 'requestedAt', 'requestedBy', 'status'])
-        && entry.keys().hasOnly(['reason', 'requestedAt', 'requestedBy', 'status'])
+        && entry.keys().hasAll(required)
+        && entry.keys().hasOnly(required)
         && entry.reason is string
         && entry.reason.trim().size() > 0
         && entry.reason.size() <= 500
         && entry.requestedAt == request.time
         && entry.requestedBy == request.auth.uid
-        && entry.status == 'pending';
+        && entry.status == 'pending'
+        && entry.previousStatus == currentStatus;
+    }
+
+    // The requester's cancellation request while PRC reviews it (Official
+    // Workflow §2.3). previousStatus is the request's status now, restored if
+    // PRC declines. previousSummaryStatus is the donor summary's status now
+    // (only when a summary exists), restored the same way.
+    function validNewCancellationRequest(entry, requestId) {
+      let summaryPath =
+        /databases/$(database)/documents/request_summaries/$(requestId);
+      let required = ['reason', 'requestedAt', 'requestedBy', 'status', 'previousStatus'];
+      return entry is map
+        && entry.keys().hasAll(required)
+        && entry.keys().hasOnly(required.concat(['previousSummaryStatus']))
+        && entry.reason is string
+        && entry.reason.trim().size() > 0
+        && entry.reason.size() <= 500
+        && entry.requestedAt == request.time
+        && entry.requestedBy == request.auth.uid
+        && entry.status == 'pending'
+        && entry.previousStatus == resource.data.get('status', '')
+        && (
+          (exists(summaryPath)
+            && entry.get('previousSummaryStatus', null)
+               == get(summaryPath).data.get('status', ''))
+          || (!exists(summaryPath) && !('previousSummaryStatus' in entry))
+        );
     }
 
     // Offer statuses the donor may still withdraw from.
@@ -130,8 +136,37 @@ service cloud.firestore {
              + request.auth.uid + '/' + kind + '/[A-Za-z0-9_-]+[.](' + extensions + ')');
     }
 
+    // Request number fields on blood_requests/{id} (BR-YYYY-NNNNNN).
+    // Assigned once by blood_connect_backend (Admin SDK,
+    // request_numbers/request_number.py); no client may set or change them.
+    function requestNumberFields() {
+      return ['requestNumber', 'requestYear', 'requestSequence', 'requestNumberAssignedAt'];
+    }
+
     function validBloodTypes() {
       return ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+    }
+
+    // Blood components on a request (Official Workflow §2.1). Same list as
+    // BloodComponents.all (app) and BLOOD_COMPONENTS (admin portal).
+    function bloodComponents() {
+      return ['Whole Blood', 'Red Blood Cells', 'Platelets', 'Plasma', 'Cryoprecipitate'];
+    }
+
+    // Units and component the requester enters from the BRF when creating a
+    // request: optional (older app builds sent none), but when sent they must
+    // be a whole number 1-20 (unitsNeeded equal to unitsRequired) and a known
+    // component. PRC confirms them against the BRF (unitsConfirmedAt).
+    function validRequestUnits(data) {
+      return (
+          !('unitsRequired' in data)
+          || (data.unitsRequired is int && data.unitsRequired >= 1 && data.unitsRequired <= 20)
+        )
+        && (
+          !('unitsNeeded' in data)
+          || data.unitsNeeded == data.get('unitsRequired', null)
+        )
+        && (!('component' in data) || data.component in bloodComponents());
     }
 
     function withdrawableOfferStatuses() {
@@ -151,7 +186,46 @@ service cloud.firestore {
         && get(donorPath).data.get('donorStatus', '') == 'approved'
         && get(donorPath).data.get('isDonor', false) == true
         && get(donorPath).data.get('isAvailableForDonation', false) == true
-        && nextEligibleDateReached(get(donorPath).data);
+        && nextEligibleDateReached(get(donorPath).data)
+        // The donor paused donating, or asked PRC to stop being a donor.
+        && !donorPausedNow(get(donorPath).data)
+        && get(donorPath).data.get('withdrawalRequest', {}).get('status', '') != 'pending';
+    }
+
+    // donors/{uid}.donorPause: the donor's own "not available for now"
+    // (until a date, or until they resume).
+    function donorPausedNow(donor) {
+      let pause = donor.get('donorPause', {});
+      return pause is map
+        && pause.get('paused', false) == true
+        && (pause.get('until', null) == null || pause.get('until', null) > request.time);
+    }
+
+    // An active donor's pause / resume: only donorPause changes.
+    function validDonorPause(entry) {
+      return entry is map
+        && entry.keys().hasAll(['paused', 'since', 'until'])
+        && entry.keys().hasOnly(['paused', 'since', 'until'])
+        && entry.paused is bool
+        && entry.since == request.time
+        && (
+          entry.until == null
+          || (entry.paused == true && entry.until is timestamp && entry.until > request.time)
+        );
+    }
+
+    // An active donor asks PRC to stop being a donor, with a reason.
+    function validDonorWithdrawalRequest(entry) {
+      let required = ['reason', 'requestedAt', 'requestedBy', 'status'];
+      return entry is map
+        && entry.keys().hasAll(required)
+        && entry.keys().hasOnly(required)
+        && entry.reason is string
+        && entry.reason.trim().size() > 0
+        && entry.reason.size() <= 500
+        && entry.requestedAt == request.time
+        && entry.requestedBy == request.auth.uid
+        && entry.status == 'pending';
     }
 
     // nextEligibleDonationDate is stored only as a YYYY-MM-DD string in
@@ -201,6 +275,23 @@ service cloud.firestore {
           ).data.get('role', '') == 'admin'
         )
       );
+    }
+
+    // Member ID (BC-YYYY-000001) fields on users/{uid}. Assigned once by
+    // blood_connect_backend (Admin SDK, members/member_id.py) from the
+    // yearly counter; no client, not even a PRC admin, may set, change or
+    // remove them.
+    function memberIdFields() {
+      return ['memberId', 'registrationYear', 'memberSequence', 'memberIdAssignedAt'];
+    }
+
+    // Account identity verification fields. They are set only by the
+    // backend (Admin SDK) from the automatic ID check and face match. PRC can
+    // view them but cannot change them, and no client may write them.
+    function accountVerificationFields() {
+      return ['faceVerified', 'faceVerification', 'idVerified',
+              'idVerificationStatus', 'verificationStatus', 'verified',
+              'isVerified', 'verifiedAt', 'verifiedBy'];
     }
 
     // Administrative donor fields that ordinary users
@@ -430,7 +521,8 @@ service cloud.firestore {
           'verificationStatus', 'unverified'
         ) in ['unverified', null]
         && !request.resource.data.keys().hasAny([
-          // Written only by the backend (face match) or a PRC admin.
+          // Written only by the backend (face match) or a PRC admin
+          // (donor activation/availability; never identity verification).
           'faceVerification',
           'verifiedAt',
           'verifiedBy',
@@ -440,13 +532,21 @@ service cloud.firestore {
           'donationAvailabilityStatus',
           'availabilityReview',
           'nextEligibleDonationDate',
-          'donationIntervalSource'
-        ]);
+          'donationIntervalSource',
+          'confirmedBloodType'
+        ])
+        && !request.resource.data.keys().hasAny(memberIdFields());
 
-      // Administrators may manage user records.
+      // Administrators may manage user records (except the Member ID).
       // Owners may update their profiles but cannot
       // change protected administrative fields.
-      allow update: if isAdmin() || (
+      allow update: if !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(memberIdFields())
+        // Identity verification is automatic. No client, not even a PRC
+        // admin, may change these fields.
+        && !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(accountVerificationFields())
+        && (isAdmin() || (
         isOwner(userId)
         &&
         !request.resource.data
@@ -478,7 +578,9 @@ service cloud.firestore {
             'donationIntervalSource',
             'nextEligibleRecalculatedAt',
             'nextEligibleRecalculatedBy',
-            'nextEligibleRecalculatedFrom'
+            'nextEligibleRecalculatedFrom',
+            // PRC's blood typing (Official Workflow §3.4).
+            'confirmedBloodType'
           ])
         // Date of Birth is entered once (Sign Up, or the one-time fallback
         // for older accounts). The owner may set it only while it is
@@ -504,7 +606,14 @@ service cloud.firestore {
           !('notificationPreferences' in request.resource.data)
           || request.resource.data.notificationPreferences is map
         )
-      );
+        // The name was checked against the ID during verification: once the
+        // account is verified only PRC may change it.
+        && (
+          resource.data.get('faceVerified', false) != true
+          || !request.resource.data.diff(resource.data).affectedKeys()
+               .hasAny(['fullName'])
+        )
+      ));
 
       // Users delete their account through the backend
       // (DELETE /api/account), which also removes their other data.
@@ -523,6 +632,14 @@ service cloud.firestore {
     // ============================================================
     // 3. ID VERIFICATION SUBMISSIONS
     // ============================================================
+
+    // id_registry/{sha256(idType:idNumber)} {userId, ...}: one government ID
+    // per account, written only by blood_connect_backend (Admin SDK) when
+    // it verifies a user. PRC may read it; no client writes it.
+    match /id_registry/{key} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
 
     match /id_verifications/{submissionId} {
 
@@ -543,8 +660,21 @@ service cloud.firestore {
           'approvedAt',
           'approvedBy',
           'rejectionReason',
-          'adminNotes'
-        ]);
+          'adminNotes',
+          // Written only by the backend after it reads the ID itself.
+          'identityCheck'
+        ])
+        // The app no longer asks for the ID number (the backend reads it
+        // from the photo). Older app builds still send a typed one: allowed
+        // only as a plain ID number.
+        && (
+          !('idNumber' in request.resource.data)
+          || (
+            request.resource.data.idNumber is string
+            && request.resource.data.idNumber
+                 .matches('^[A-Za-z0-9][A-Za-z0-9 -]{2,38}[A-Za-z0-9]$')
+          )
+        );
 
       // `resource == null` lets the owner check whether they have submitted
       // yet: reading a missing document must answer "not found", not
@@ -557,12 +687,24 @@ service cloud.firestore {
         )
       );
 
-      // Only PRC administrators may update an existing
-      // submission. Ordinary users cannot change its
-      // review status or replace its saved ID images.
-      allow update: if isAdmin();
+      // The saved ID photos and the identityCheck record are written only by
+      // the backend (Admin SDK); no client may change them. PRC may only set
+      // the submission's review status when it approves or rejects the blood
+      // request it belongs to (admin portal, BloodRequestDetail).
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'updatedAt'])
+        && request.resource.data.status in ['approved', 'rejected'];
 
-      allow delete: if isAdmin();
+      // The owner may withdraw their own submission to send a different ID
+      // (e.g. it did not match their profile), but only while their account
+      // is not verified.
+      allow delete: if isAdmin() || (
+        isOwner(submissionId)
+        && resource.data.get('userId', '') == submissionId
+        && get(/databases/$(database)/documents/users/$(request.auth.uid))
+             .data.get('faceVerified', false) != true
+      );
     }
 
     // ============================================================
@@ -579,10 +721,24 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Legacy per-day quota, replaced by face_verification_lockout. Kept so
+    // PRC can still read old records.
     match /face_verification_quota/{quotaId} {
       allow read: if isAdmin();
       allow write: if false;
     }
+
+    // face_verification_lockout/{uid} (face lock), id_check_lockout/{uid} (ID
+    // lock) and the legacy id_check_quota/{uid} have no rule on purpose: only
+    // the backend (Admin SDK, which bypasses rules) reads and writes them, so
+    // every client, including PRC admins, is denied by default.
+    //
+    // id_check_results/{uid} is the backend's trusted ID-check result (the
+    // passed-ID record the face step relies on). It also has no rule on
+    // purpose: no client can read, create, update or delete it, so it cannot
+    // be forged. id_verifications/{uid}.identityCheck is only a display copy
+    // for the app and the admin portal (blocked for clients by the
+    // id_verifications create/update rules above) and is never trusted.
 
     // Written by the backend when a user deletes their account
     // (counts only, no personal data).
@@ -620,60 +776,53 @@ service cloud.firestore {
         )
         && request.resource.data.get('status', 'pending') == 'pending'
         && request.resource.data.get('bloodType', '') in validBloodTypes()
-        // The Blood Request Form must be a private upload of the requester's.
+        && validRequestUnits(request.resource.data)
+        // The Blood Request Form must be a private photo upload of the
+        // requester's (JPEG/PNG; older requests kept their PDF).
         && (
           !('brfFileUrl' in request.resource.data)
-          || isOwnSecureFile(request.resource.data.brfFileUrl, 'brf', 'raw', 'pdf')
+          || isOwnSecureFile(request.resource.data.brfFileUrl, 'brf', 'image', 'jpg|png')
         )
         && !request.resource.data.keys().hasAny([
           'fulfilledAt',
           'fulfilledBy',
           'reviewedBy',
           'reviewedAt',
-          'matchedDonorCodes'
+          'matchedDonorCodes',
+          // Matched Donors projection (blood_connect_backend only).
+          'matchedDonors',
+          'pendingDonorResponses',
+          // Only PRC confirms units and component against the BRF.
+          'unitsConfirmedAt',
+          'unitsConfirmedBy'
         ])
+        // PRC's review of the attached ID is written by PRC only (§9).
+        && !(
+          request.resource.data.get('idVerification', {}) is map
+          && request.resource.data.get('idVerification', {}).keys().hasAny(['prcReview'])
+        )
+        // BR-YYYY-NNNNNN is assigned by blood_connect_backend only.
+        && !request.resource.data.keys().hasAny(requestNumberFields())
         && !request.resource.data.keys().hasAny(fulfillmentFields());
 
       // PRC administrators may manage request statuses.
       // Request owners may edit ordinary request fields
       // but cannot change ownership or status directly,
-      // except to cancel a request that is still in progress (directly
-      // while PRC has committed no blood; otherwise by asking PRC).
+      // except to ask PRC to cancel a request that is still in progress.
       allow update: if (isAdmin() && validFulfillmentWrite()) || (
-        // Direct cancellation, with a reason (X2).
+        // Cancellation request (W8, Official Workflow §2.3 and §9): every
+        // cancellation needs a reason and PRC review. The status becomes
+        // cancellation_requested while PRC reviews it; only PRC can make it
+        // cancelled (or restore previousStatus if it declines).
         isRequestOwner(resource.data)
         && resource.data.get('status', '') in cancellableRequestStatuses()
-        && !bloodCommitted(resource.data)
-        && request.resource.data.get('status', '') == 'cancelled'
-        && request.resource.data.get('cancelledBy', '') == request.auth.uid
-        && request.resource.data.get('cancelledAt', null) == request.time
-        && request.resource.data.get('cancellationReason', '') is string
-        && request.resource.data.get('cancellationReason', '').trim().size() > 0
-        && request.resource.data.get('cancellationReason', '').size() <= 500
-        && request.resource.data
-          .diff(resource.data)
-          .affectedKeys()
-          .hasOnly([
-            'status',
-            'cancelledAt',
-            'cancelledBy',
-            'cancellationReason',
-            'updatedAt'
-          ])
-      ) || (
-        // Cancellation request for PRC review (X2): blood is committed.
-        // The request stays as it is (and visible to donors) until PRC
-        // approves or declines it in the admin portal.
-        isRequestOwner(resource.data)
-        && resource.data.get('status', '') in cancellableRequestStatuses()
-        && bloodCommitted(resource.data)
-        && resource.data.get('cancellationRequest', {}).get('status', '') != 'pending'
-        && validNewCancellationRequest(request.resource.data.cancellationRequest)
+        && request.resource.data.get('status', '') == 'cancellation_requested'
+        && validNewCancellationRequest(request.resource.data.cancellationRequest, requestId)
         && request.resource.data.get('updatedAt', null) == request.time
         && request.resource.data
           .diff(resource.data)
           .affectedKeys()
-          .hasOnly(['cancellationRequest', 'updatedAt'])
+          .hasOnly(['status', 'cancellationRequest', 'updatedAt'])
       ) || (
         isRequestOwner(resource.data)
         && request.resource.data.get(
@@ -703,6 +852,20 @@ service cloud.firestore {
             'cancellationHistory',
             // The submitted Blood Request Form stays as PRC received it.
             'brfFileUrl',
+            // Units and component come from the BRF; after submission only
+            // PRC changes or confirms them (admin portal saveRequestedUnits).
+            'unitsRequired',
+            'unitsNeeded',
+            'component',
+            'unitsConfirmedAt',
+            'unitsConfirmedBy',
+            // PRC's donor matching authorization (Official Workflow §2.2 B).
+            'donorMatching',
+            // Request number (blood_connect_backend request_numbers/ only).
+            'requestNumber',
+            'requestYear',
+            'requestSequence',
+            'requestNumberAssignedAt',
             // Written by PRC (admin portal) or the backend only.
             'rejectionReason',
             'archived',
@@ -715,6 +878,12 @@ service cloud.firestore {
             'matchingDonorsNotified',
             // Anonymised codes of PRC-confirmed donors (admin portal).
             'matchedDonorCodes',
+            // Matched Donors projection (blood_connect_backend only, W21).
+            'matchedDonors',
+            'pendingDonorResponses',
+            // The verified ID attached at submission stays as submitted, and
+            // PRC's review of it (idVerification.prcReview) is PRC's alone.
+            'idVerification',
             // PRC stock reserved for the request (blood_connect_backend
             // prc_stock/) and PRC's review checklist (admin portal).
             'prcStock',
@@ -738,67 +907,26 @@ service cloud.firestore {
 
       match /offers/{offerId} {
 
+        // PRC and the donor who made the offer only. Requesters never read
+        // offers (they hold the donor's account ID, and offers PRC never
+        // confirmed): Matched Donors reads the anonymised
+        // blood_requests/{id}.matchedDonors the backend keeps instead
+        // (Official Workflow §4.6, §9; W21).
         allow read: if isAuthenticated()
           && (
             isAdmin()
             ||
             resource.data.get('donorId', '') == request.auth.uid
-            ||
-            get(
-              /databases/$(database)/documents/blood_requests/$(requestId)
-            ).data.get('userId', '') == request.auth.uid
-            ||
-            get(
-              /databases/$(database)/documents/blood_requests/$(requestId)
-            ).data.get('requesterId', '') == request.auth.uid
           );
 
-        // Only an approved, available donor may offer, and only on a
-        // request PRC has opened to donors.
-        allow create: if isEligibleDonor()
-          // Exactly the fields the app writes (DonorRepository.submitOffer):
-          // the requester can read offers, so nothing else may be added
-          // (no free-form messages, no PRC decision fields).
-          && request.resource.data.keys().hasOnly(offerCreateFields())
-          && request.resource.data.get('createdAt', null) == request.time
-          && request.resource.data.get('donorId', '') == request.auth.uid
-          && request.resource.data.get('status', 'pending') == 'pending'
-          && request.resource.data.get('requestId', requestId) == requestId
-          // The donor's blood type on the offer is the one PRC recorded.
-          && request.resource.data.get('donorBloodType', '') == get(
-            /databases/$(database)/documents/donors/$(request.auth.uid)
-          ).data.get('bloodType', '-')
-          // PRC assigns the anonymised DNR code when it confirms the offer.
-          // The requester can read this offer, so it must not identify the
-          // donor: PRC reads name and contact from donors/{donorId}.
-          && !request.resource.data.keys().hasAny(offerIdentityFields())
-          && !request.resource.data.keys().hasAny(['donorCode'])
-          && !request.resource.data.keys().hasAny(offerDonationRecordFields())
-          // Ready for Pickup (Step 4) stays open to donors only while PRC's
-          // summary says units are still needed from new donors.
-          && (
-            get(
-              /databases/$(database)/documents/blood_requests/$(requestId)
-            ).data.get('status', '') in ['active', 'approved']
-            || (
-              get(
-                /databases/$(database)/documents/blood_requests/$(requestId)
-              ).data.get('status', '') == 'ready_for_pickup'
-              && get(
-                /databases/$(database)/documents/request_summaries/$(requestId)
-              ).data.get('acceptingOffers', false) == true
-            )
-          )
-          // Not on your own request.
-          && !isRequestOwner(get(
-            /databases/$(database)/documents/blood_requests/$(requestId)
-          ).data)
-          // Exact blood type match, checked against the donor record.
-          && get(
-            /databases/$(database)/documents/blood_requests/$(requestId)
-          ).data.get('bloodType', '') == get(
-            /databases/$(database)/documents/donors/$(request.auth.uid)
-          ).data.get('bloodType', '-');
+        // Donation-first matching (Official Workflow §4.1-§4.5, W17/W20): a
+        // donor responds only with an already-collected donation PRC
+        // confirmed available, through blood_connect_backend
+        // (POST /api/donations/respond), which creates the offer and assigns
+        // the donation in one transaction (Admin SDK). No client creates
+        // offers any more: the old "I can donate" promise is closed
+        // (owner decision 2026-12-03).
+        allow create: if false;
 
         // PRC confirms, rejects or completes offers. The donor may only
         // withdraw an offer that is still active (DonorRepository.withdrawOffer):
@@ -849,9 +977,49 @@ service cloud.firestore {
       // PRC set reapplicationAllowed = true. The new application must be
       // pending, carry a new applicationId, and contain no review fields.
       allow update: if isAdmin() || (
-        validNewDonorApplication(donorId)
+        // An active donor pauses or resumes donating (their own choice; a
+        // PRC medical hold is separate). Only donorPause changes.
+        isOwner(donorId)
+        && (resource.data.get('isDonor', false) == true
+            || resource.data.get('donorActivationStatus', '') == 'active')
+        && validDonorPause(request.resource.data.get('donorPause', null))
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['donorPause', 'updatedAt'])
+      ) || (
+        // An active donor asks PRC to stop being a donor (PRC confirms).
+        isOwner(donorId)
+        && (resource.data.get('isDonor', false) == true
+            || resource.data.get('donorActivationStatus', '') == 'active')
+        && resource.data.get('withdrawalRequest', {}).get('status', '') != 'pending'
+        && validDonorWithdrawalRequest(request.resource.data.get('withdrawalRequest', null))
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['withdrawalRequest', 'updatedAt'])
+      ) || (
+        // Cancellation request (Official Workflow §3.2, W12): the applicant
+        // asks PRC to cancel an open application, with a reason. Only these
+        // fields change; PRC confirms (cancelled) or declines (restores
+        // previousStatus) from the admin portal.
+        isOwner(donorId)
         && resource.data.get('applicationStatus',
-             resource.data.get('donorStatus', '')) == 'rejected'
+             resource.data.get('donorStatus', '')) in ['pending', 'approved']
+        // Only before PRC screened, collected and activated the donor (and
+        // not after they stopped being a donor).
+        && resource.data.get('isDonor', false) != true
+        && !(resource.data.get('donorActivationStatus', '') in ['active', 'withdrawn'])
+        && request.resource.data.get('applicationStatus', '') == 'cancellation_requested'
+        && request.resource.data.get('donorStatus', '') == 'cancellation_requested'
+        && request.resource.data.get('status', 'cancellation_requested') == 'cancellation_requested'
+        && validDonorCancellationRequest(
+             request.resource.data.get('cancellationRequest', null),
+             resource.data.get('applicationStatus', resource.data.get('donorStatus', '')))
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['applicationStatus', 'donorStatus', 'status', 'cancellationRequest', 'updatedAt'])
+      ) || (
+        validNewDonorApplication(donorId)
+        // Apply again only after PRC rejected or cancelled the application
+        // and allowed reapplication.
+        && resource.data.get('applicationStatus',
+             resource.data.get('donorStatus', '')) in ['rejected', 'cancelled']
         && resource.data.get('reapplicationAllowed', false) == true
         && request.resource.data.get('applicationId', '') is string
         && request.resource.data.get('applicationId', '') != ''
@@ -879,7 +1047,7 @@ service cloud.firestore {
           ).data.get('applicationStatus',
             get(
               /databases/$(database)/documents/donors/$(donorId)
-            ).data.get('donorStatus', '')) == 'rejected';
+            ).data.get('donorStatus', '')) in ['rejected', 'cancelled'];
 
         allow update, delete: if false;
       }
@@ -1033,22 +1201,52 @@ service cloud.firestore {
     // Request Form. Written only by PRC when a request is approved
     // (status = active) and kept in sync with the request status.
 
+    // Donor appointment slots (Official Workflow §3.3, §6.2 #4). PRC creates
+    // and manages them in the admin portal; signed-in donors read them to
+    // choose a time. Bookings go through blood_connect_backend
+    // (POST /api/appointments/book), which updates `booked` with the Admin
+    // SDK, so no client but PRC writes a slot.
+    match /appointment_slots/{slotId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Donation records (Official Workflow §3.4-§3.6): PRC records each
+    // donation after screening and collection, and its availability after
+    // the lab. The donor reads their own; nobody else but PRC.
+    match /donations/{donationId} {
+      allow read: if isAdmin()
+        || (isAuthenticated()
+            && (resource.data.get('userId', '') == request.auth.uid
+                || resource.data.get('donorId', '') == request.auth.uid));
+      allow write: if isAdmin();
+    }
+
     match /request_summaries/{requestId} {
       allow read: if isAuthenticated();
       allow write: if isAdmin();
 
-      // The requester closes the summary when they cancel their request,
-      // and only then: the same write must cancel the request (getAfter),
-      // so a requester cannot hide an open request from donors.
+      // The requester hides the summary from donors when they ask PRC to
+      // cancel (W8), and only then: the same write must move the request to
+      // cancellation_requested (get = before, getAfter = after the write) and
+      // record this summary's current status for PRC to restore on decline,
+      // so a requester cannot hide an open request from donors otherwise.
       allow update: if isRequestOwner(
           get(
             /databases/$(database)/documents/blood_requests/$(requestId)
           ).data
         )
+        && get(
+          /databases/$(database)/documents/blood_requests/$(requestId)
+        ).data.get('status', '') != 'cancellation_requested'
         && getAfter(
           /databases/$(database)/documents/blood_requests/$(requestId)
-        ).data.get('status', '') == 'cancelled'
-        && request.resource.data.get('status', '') == 'cancelled'
+        ).data.get('status', '') == 'cancellation_requested'
+        && getAfter(
+          /databases/$(database)/documents/blood_requests/$(requestId)
+        ).data.get('cancellationRequest', {}).get('previousSummaryStatus', null)
+           == resource.data.get('status', '')
+        && request.resource.data.get('status', '') == 'cancellation_requested'
         && request.resource.data
           .diff(resource.data)
           .affectedKeys()
@@ -1087,6 +1285,36 @@ service cloud.firestore {
 
     match /counters/{counterId} {
       allow read, write: if isAdmin();
+    }
+
+    // member_id_counters/{year} {year, lastSequence, updatedAt} and
+    // member_ids/{memberId} {uid, ...} (one claim per ID ever issued, kept
+    // after account deletion so numbers are never reused). Written only by
+    // blood_connect_backend (Admin SDK); PRC may read them.
+
+    match /member_id_counters/{year} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /member_ids/{memberId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // request_number_counters/{year} {year, lastSequence, updatedAt} and
+    // request_numbers/{requestNumber} {requestId, ...} (one claim per number
+    // ever issued, so numbers are never reused). Written only by
+    // blood_connect_backend (Admin SDK); PRC may read them.
+
+    match /request_number_counters/{year} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /request_numbers/{requestNumber} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
     // ============================================================

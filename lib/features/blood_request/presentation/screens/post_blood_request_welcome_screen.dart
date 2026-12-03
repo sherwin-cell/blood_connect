@@ -16,17 +16,17 @@ class PostBloodRequestWelcomeScreen extends StatelessWidget {
     _Step(
       Icons.person_outline,
       'Patient Information',
-      'Name, age, birthday, and contact details',
+      'Name, Age, Birthday, and Contact Details',
     ),
     _Step(
       Icons.bloodtype_outlined,
       'Blood Type & Quantity',
-      'Required blood type, units, and component',
+      'Required blood type, Units, and component',
     ),
     _Step(
       Icons.local_hospital_outlined,
       'Hospital & Contact Info',
-      'Admission hospital, physicians, and BRF PDF',
+      'Admission hospital, physicians, and BRF photo',
     ),
     _Step(
       Icons.fact_check_outlined,
@@ -38,7 +38,7 @@ class PostBloodRequestWelcomeScreen extends StatelessWidget {
   static const _checklist = [
     (Icons.badge_outlined, "Patient's personal and contact details"),
     (Icons.local_hospital_outlined, 'Hospital and attending physician'),
-    (Icons.picture_as_pdf_outlined, 'Blood Request Form (BRF) as a PDF'),
+    (Icons.image_outlined, 'Photo of the Blood Request Form (BRF)'),
   ];
 
   @override

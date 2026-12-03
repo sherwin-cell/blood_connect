@@ -9,11 +9,11 @@ import '../../domain/repositories/i_verification_repository.dart';
 
 enum FaceVerificationStatus { none, verified, failed, limitReached, idRequired }
 
-/// Selfie step of identity verification.
+/// ID check ([checkId]) and selfie step of identity verification.
 ///
-/// On-device face detection/cropping is only a usability pre-check (instant
-/// "no face found" feedback without spending an attempt). The match against
-/// the user's ID, the daily attempt limit and the write to
+/// The selfie is sent to the backend even when no face is found on the device:
+/// the backend counts that as a failed attempt. The match against the user's
+/// ID, the lockout after failed attempts and the write to
 /// users/{uid}.faceVerified all happen in the backend.
 class VerificationProvider extends ChangeNotifier {
   final IVerificationRepository repository;
@@ -52,7 +52,7 @@ class VerificationProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// UX pre-check: is there a face in the selfie at all?
+  /// Records the selfie for submission. The on-device result does not block it.
   Future<bool> processSelfie(File imageFile) async {
     _setLoading(true);
     try {
@@ -82,6 +82,50 @@ class VerificationProvider extends ChangeNotifier {
     }
   }
 
+  /// Asks the backend to read the saved ID and match it with the profile,
+  /// before the selfie. Returns true only on `id_matched`: the selfie may be
+  /// taken. This never verifies the account and never uses a face attempt;
+  /// an already-verified user ends with [status] verified and false here, and
+  /// a passed ID while face verification is locked ends with [status]
+  /// limitReached and false (the passed ID stays valid).
+  Future<bool> checkId() async {
+    _setLoading(true);
+    try {
+      if (!_isSignedIn()) {
+        _errorMessage = 'User is not authenticated. Please log in again.';
+        _status = FaceVerificationStatus.failed;
+        return false;
+      }
+      final outcome = await _api.checkId();
+      _outcome = outcome;
+      _errorMessage = outcome.idMatched ? null : outcome.message;
+      if (outcome.faceLockedAfterIdCheck) {
+        // The ID passed and stays passed, but the selfie must wait.
+        _status = FaceVerificationStatus.limitReached;
+        return false;
+      } else if (outcome.idMatched) {
+        _status = FaceVerificationStatus.none;
+      } else if (outcome.passed) {
+        _status = FaceVerificationStatus.verified;
+      } else if (outcome.limitReached) {
+        _status = FaceVerificationStatus.limitReached;
+      } else if (outcome.idRequired) {
+        _status = FaceVerificationStatus.idRequired;
+      } else {
+        _status = FaceVerificationStatus.failed;
+      }
+      return outcome.idMatched;
+    } catch (e, stackTrace) {
+      debugPrint('ID check error: $e\n$stackTrace');
+      _outcome = null;
+      _errorMessage = 'Could not check your ID. Please try again.';
+      _status = FaceVerificationStatus.failed;
+      return false;
+    } finally {
+      _setLoading(false);
+    }
+  }
+
   /// Sends the selfie to the backend. Returns true only when the backend
   /// verified the user (or they were already verified).
   Future<bool> submitFaceVerification() async {
@@ -103,15 +147,6 @@ class VerificationProvider extends ChangeNotifier {
       final selfieFile = File(selfiePath);
       if (!await selfieFile.exists() || await selfieFile.length() == 0) {
         _errorMessage = 'Selfie image is missing.';
-        _status = FaceVerificationStatus.failed;
-        return false;
-      }
-
-      // Pre-check only: avoid spending an attempt on a photo with no face.
-      final croppedSelfie = await repository.cropPrimaryFace(selfieFile);
-      if (croppedSelfie == null) {
-        _errorMessage =
-            'No face detected in selfie. Please retake your selfie.';
         _status = FaceVerificationStatus.failed;
         return false;
       }

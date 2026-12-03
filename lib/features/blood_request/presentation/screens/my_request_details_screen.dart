@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/constants/statuses.dart';
+import '../../../donor/domain/request_match.dart';
 import '../../../donor/presentation/screens/matched_donor_detail_screen.dart';
 import '../../../history/domain/history_entries.dart';
 import '../../../verification/presentation/verification_gate.dart';
@@ -11,22 +12,21 @@ import '../../domain/request_progress.dart';
 import '../widgets/request_progress_widgets.dart';
 import 'cancel_blood_request_screen.dart';
 import 'post_blood_request_welcome_screen.dart';
+import '../widgets/pickup_countdown_card.dart';
 
 /// Requester's view of one of their blood requests (Activity > View Request
 /// Details).
 ///
 /// PRC approves the request, confirms or declines donor offers and marks
 /// the request fulfilled from the admin app (Item 5); here the requester
-/// follows the status, sees offers read-only and may cancel while the
-/// request is still in progress (the only change firestore.rules allow).
+/// follows the status, sees offers read-only and may ask PRC to cancel while
+/// the request is still in progress (the only change firestore.rules allow).
 class MyRequestDetailsScreen extends StatefulWidget {
   const MyRequestDetailsScreen({
     super.key,
     required this.requestId,
     required this.userId,
     this.request,
-    this.offers,
-    this.cancel,
     this.requestCancellation,
     this.onBackToActivity,
   });
@@ -36,8 +36,6 @@ class MyRequestDetailsScreen extends StatefulWidget {
 
   /// Test hooks; default to Firestore.
   final Stream<Map<String, dynamic>?>? request;
-  final Stream<List<Map<String, dynamic>>>? offers;
-  final Future<void> Function(String reason)? cancel;
   final Future<void> Function(String reason)? requestCancellation;
 
   /// Test hook for the Request Cancelled screen's Back to Activity button.
@@ -59,23 +57,6 @@ class _MyRequestDetailsScreenState extends State<MyRequestDetailsScreen> {
           .snapshots()
           .map((d) => d.data());
 
-  Stream<List<Map<String, dynamic>>>? _offersStream;
-  Stream<List<Map<String, dynamic>>> get _offers => _offersStream ??=
-      widget.offers ??
-      _repository
-          .streamOffers(widget.requestId)
-          .map((s) => [for (final d in s.docs) d.data()]);
-
-  Future<void> _cancel(String reason) {
-    final cancel = widget.cancel;
-    if (cancel != null) return cancel(reason);
-    return _repository.cancelRequest(
-      requestId: widget.requestId,
-      userId: widget.userId,
-      reason: reason,
-    );
-  }
-
   Future<void> _requestCancellation(String reason) {
     final hook = widget.requestCancellation;
     if (hook != null) return hook(reason);
@@ -86,17 +67,15 @@ class _MyRequestDetailsScreenState extends State<MyRequestDetailsScreen> {
     );
   }
 
-  /// Cancel Request screen, then Request Cancelled / Cancellation Request
-  /// Sent (which replaces it). When PRC has committed blood, the requester
-  /// asks PRC instead of cancelling directly (X2).
+  /// Cancel Request screen, then Cancellation Request Sent (which replaces
+  /// it). Every cancellation is reviewed by PRC (W8, Official Workflow §2.3).
   void _openCancel(RequestProgress progress) {
-    final reasons = progress.cancellationReviewReasons;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => CancelBloodRequestScreen(
           reference: progress.reference,
-          cancel: reasons.isEmpty ? _cancel : _requestCancellation,
-          reviewReasons: reasons,
+          cancel: _requestCancellation,
+          reviewReasons: progress.cancellationReviewReasons,
           onBackToActivity: widget.onBackToActivity,
         ),
       ),
@@ -138,6 +117,11 @@ class _MyRequestDetailsScreenState extends State<MyRequestDetailsScreen> {
             children: [
               _Header(progress: p),
               const SizedBox(height: 16),
+              // Live 12-hour pickup countdown while blood is ready.
+              if (p.pickup?.deadline != null) ...[
+                PickupCountdownCard(p),
+                const SizedBox(height: 12),
+              ],
               RequestStatusCallout(p, heading: 'Current Status'),
               const SizedBox(height: 16),
               RequestCardShell(
@@ -191,7 +175,7 @@ class _MyRequestDetailsScreenState extends State<MyRequestDetailsScreen> {
               if (p.hasOffersStage) ...[
                 const SizedBox(height: 16),
                 _OffersCard(
-                  offers: _offers,
+                  match: RequestMatch(p),
                   onOpen: () => Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (_) =>
@@ -235,7 +219,8 @@ class _MyRequestDetailsScreenState extends State<MyRequestDetailsScreen> {
                   ),
                 ),
               ],
-              if (p.canCancel) ...[
+              // Cancel button, or the cancellation PRC is reviewing.
+              if (p.canCancel || p.pendingCancellation != null) ...[
                 const SizedBox(height: 16),
                 _CancelCard(progress: p, onOpen: () => _openCancel(p)),
               ],
@@ -247,8 +232,8 @@ class _MyRequestDetailsScreenState extends State<MyRequestDetailsScreen> {
   }
 }
 
-/// Cancel Request card (X2): direct cancel, PRC review needed, waiting for
-/// PRC, or PRC's decline with its note (the requester may ask again).
+/// Cancel Request card (W8): ask PRC to cancel, waiting for PRC, or PRC's
+/// decline with its note (the requester may ask again).
 class _CancelCard extends StatelessWidget {
   const _CancelCard({required this.progress, required this.onOpen});
 
@@ -269,8 +254,9 @@ class _CancelCard extends StatelessWidget {
           children: [
             const RequestSectionTitle('Cancellation Requested'),
             const Text(
-              'PRC is reviewing your cancellation request. Your request stays '
-              'open until PRC decides, and you will be notified.',
+              'PRC is reviewing your cancellation request. Donors cannot '
+              'respond to your request while PRC reviews it. It is cancelled '
+              'only after PRC confirms, and you will be notified.',
               style: TextStyle(fontSize: 13, color: Colors.black54),
             ),
             const SizedBox(height: 10),
@@ -319,14 +305,16 @@ class _CancelCard extends StatelessWidget {
             ),
             const SizedBox(height: 12),
           ],
-          if (reasons.isEmpty)
-            const Text(
-              'No longer need blood? Cancel the request so PRC and donors '
-              'stop working on it.',
-              style: TextStyle(fontSize: 13, color: Colors.black54),
-            )
-          else
+          const Text(
+            'No longer need blood? Ask PRC to cancel the request. A reason '
+            'is required, and the request is cancelled only after PRC '
+            'confirms.',
+            style: TextStyle(fontSize: 13, color: Colors.black54),
+          ),
+          if (reasons.isNotEmpty) ...[
+            const SizedBox(height: 10),
             CancellationReviewNotice(reasons: reasons),
+          ],
           const SizedBox(height: 12),
           OutlinedButton.icon(
             key: const Key('open-cancel'),
@@ -338,11 +326,7 @@ class _CancelCard extends StatelessWidget {
             ),
             icon: const Icon(Icons.cancel_outlined),
             label: Text(
-              declined != null
-                  ? 'Ask PRC Again'
-                  : reasons.isEmpty
-                  ? 'Cancel Request'
-                  : 'Request Cancellation',
+              declined != null ? 'Ask PRC Again' : 'Request Cancellation',
             ),
           ),
         ],
@@ -428,57 +412,42 @@ class _Header extends StatelessWidget {
   }
 }
 
-/// Read-only summary of donor offers; PRC confirms or declines them.
+/// Read-only summary of the donors assigned to the request (Official
+/// Workflow §4.6): counts only, from the request's anonymised matchedDonors.
+/// The requester never reads the donors' offers (firestore.rules, W21).
 class _OffersCard extends StatelessWidget {
-  const _OffersCard({required this.offers, required this.onOpen});
+  const _OffersCard({required this.match, required this.onOpen});
 
-  final Stream<List<Map<String, dynamic>>> offers;
+  final RequestMatch match;
   final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: offers,
-      builder: (context, snapshot) {
-        final list = snapshot.data ?? const [];
-        final waiting = list
-            .where((o) => o['status'] == OfferStatus.pending)
-            .length;
-        final confirmed = list
-            .where((o) => OfferStatus.isConfirmed(o['status']?.toString()))
-            .length;
-        final summary = snapshot.hasError
-            ? 'Could not load donor offers.'
-            : !snapshot.hasData
-            ? 'Loading donor offers...'
-            : list.isEmpty
-            ? 'No donor offers yet.'
-            : '${list.length} ${list.length == 1 ? 'offer' : 'offers'} · '
-                  '$confirmed confirmed by PRC · $waiting waiting for PRC';
-        return RequestCardShell(
-          padding: EdgeInsets.zero,
-          child: ListTile(
-            onTap: onOpen,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 6,
-            ),
-            leading: const Icon(
-              Icons.volunteer_activism_outlined,
-              color: requestRed,
-            ),
-            title: const Text(
-              'Matched Donor',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-            subtitle: Text(
-              '$summary\nPRC confirms the donor; you see an anonymised code.',
-            ),
-            isThreeLine: true,
-            trailing: const Icon(Icons.chevron_right),
-          ),
-        );
-      },
+    final assigned = match.donors.length;
+    final waiting = match.pendingResponses;
+    final summary = assigned == 0 && waiting == 0
+        ? 'No donor has responded yet.'
+        : '$assigned ${assigned == 1 ? 'donor' : 'donors'} assigned by PRC'
+              '${waiting > 0 ? ' · $waiting waiting for PRC' : ''}';
+    return RequestCardShell(
+      padding: EdgeInsets.zero,
+      child: ListTile(
+        onTap: onOpen,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        leading: const Icon(
+          Icons.volunteer_activism_outlined,
+          color: requestRed,
+        ),
+        title: const Text(
+          'Matched Donor',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        subtitle: Text(
+          '$summary\nPRC confirms the donor; you see an anonymised code.',
+        ),
+        isThreeLine: true,
+        trailing: const Icon(Icons.chevron_right),
+      ),
     );
   }
 }

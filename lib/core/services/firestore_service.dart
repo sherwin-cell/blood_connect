@@ -120,11 +120,18 @@ class FirestoreService {
   /// Returns 'submitted' when the user has already uploaded both ID images.
   /// Legacy records with status 'approved' are treated as submitted.
   /// No separate ID approval is required.
-  Future<String?> getIdVerificationStatus(String userId) async {
+  ///
+  /// [fromServer]: read the server copy, never the local view. Used right
+  /// after saving: the local view (shared with any open listener on this
+  /// document) can still show the state from before the save.
+  Future<String?> getIdVerificationStatus(
+    String userId, {
+    bool fromServer = false,
+  }) async {
     final snapshot = await _firestore
         .collection('id_verifications')
         .doc(userId)
-        .get();
+        .get(fromServer ? const GetOptions(source: Source.server) : null);
 
     if (!snapshot.exists) return null;
     final submission = snapshot.data();
@@ -188,6 +195,11 @@ class FirestoreService {
       return submissionRef.id;
     });
   }
+
+  /// Withdraws the user's own ID submission so they can send a different ID.
+  /// firestore.rules allow this only while the user is not verified.
+  Future<void> deleteOwnIdSubmission(String userId) =>
+      _firestore.collection('id_verifications').doc(userId).delete();
 
   /// Loads the saved ID document for reuse in future applications/requests.
   /// Permission errors propagate rather than being treated as a missing ID.
@@ -307,11 +319,15 @@ class FirestoreService {
                 .trim()
                 .toLowerCase();
 
-        if (oldStatus != DonorStatus.rejected ||
-            old['reapplicationAllowed'] != true) {
+        // Apply again only after PRC rejected or cancelled the application
+        // and allowed reapplication (Official Workflow §3.2).
+        final closed =
+            oldStatus == DonorStatus.rejected ||
+            oldStatus == DonorStatus.cancelled;
+        if (!closed || old['reapplicationAllowed'] != true) {
           throw Exception(
             'You already have a donor application. You can apply again '
-            'only if PRC rejected it and allowed reapplication.',
+            'only if PRC rejected or cancelled it and allowed reapplication.',
           );
         }
 

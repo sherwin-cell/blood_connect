@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,9 +8,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/services/firestore_service.dart';
+import '../../../core/services/member_id_service.dart';
 import '../../profile/domain/birthday.dart';
 import '../data/auth_service.dart';
 import 'login_screen.dart';
+import '../../../core/widgets/date_pickers.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -106,24 +110,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   Future<void> _selectBirthday() async {
     final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
+    final picked = await showBirthdayPicker(
+      context,
       initialDate: _birthDate ?? DateTime(now.year - 18, now.month, now.day),
       firstDate: Birthday.firstDate,
       lastDate: now,
-      initialEntryMode: DatePickerEntryMode.calendarOnly,
-      helpText: 'SELECT DATE OF BIRTH',
-      builder: (context, child) => Theme(
-        data: ThemeData.light().copyWith(
-          colorScheme: const ColorScheme.light(
-            primary: AppColors.primaryRed,
-            onPrimary: Colors.white,
-            surface: Colors.white,
-            onSurface: Colors.black,
-          ),
-        ),
-        child: child!,
-      ),
     );
     if (picked == null) return;
     setState(() {
@@ -216,6 +207,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
         birthday: Birthday.format(birthDate!),
       );
 
+      // The account exists: ask the backend for its Member ID. Not awaited,
+      // so sign-up never depends on it; ProfileGate retries if it fails.
+      unawaited(MemberIdService.instance.ensureAssigned(user.uid));
+
       await _authService.sendEmailVerification();
 
       _returnToAuthGate();
@@ -293,25 +288,32 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
               Row(
                 children: [
-                  const Icon(
-                    Icons.water_drop_rounded,
-                    color: AppColors.primaryRed,
-                    size: 24,
-                  ),
                   const SizedBox(width: 4),
                   RichText(
-                    text: const TextSpan(
-                      style: TextStyle(
-                        fontSize: 20,
+                    text: TextSpan(
+                      style: const TextStyle(
+                        fontSize: 25,
                         fontWeight: FontWeight.w800,
                         letterSpacing: -0.5,
                       ),
                       children: [
-                        TextSpan(
-                          text: 'Blood',
+                        WidgetSpan(
+                          alignment: PlaceholderAlignment.middle,
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Image.asset(
+                              'assets/images/blood_connect_logo.png',
+                              width: 32,
+                              height: 32,
+                              fit: BoxFit.contain,
+                            ),
+                          ),
+                        ),
+                        const TextSpan(
+                          text: 'Blood-',
                           style: TextStyle(color: AppColors.primaryRed),
                         ),
-                        TextSpan(
+                        const TextSpan(
                           text: 'Connect',
                           style: TextStyle(color: Colors.black87),
                         ),

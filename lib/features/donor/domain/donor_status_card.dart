@@ -81,6 +81,12 @@ class DonorStatusCardData {
     if (application == DonorStatus.rejected) {
       return (value: 'Application not approved', tone: DonorStatusTone.blocked);
     }
+    if (application == DonorStatus.cancellationRequested) {
+      return (value: 'Cancellation requested', tone: DonorStatusTone.waiting);
+    }
+    if (application == DonorStatus.cancelled) {
+      return (value: 'Application cancelled', tone: DonorStatusTone.blocked);
+    }
     if (application != DonorStatus.approved) {
       return (value: 'Application under review', tone: DonorStatusTone.waiting);
     }

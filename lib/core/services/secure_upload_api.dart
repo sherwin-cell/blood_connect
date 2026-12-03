@@ -19,12 +19,19 @@ enum SecureUploadKind {
 }
 
 class SecureUploadException implements Exception {
-  const SecureUploadException(this.message, {this.statusCode = 0});
+  const SecureUploadException(
+    this.message, {
+    this.statusCode = 0,
+    this.isNetwork = false,
+  });
 
   final String message;
 
   /// HTTP status, or 0 when the request never reached the server.
   final int statusCode;
+
+  /// The server could not be reached (no connection, timeout).
+  final bool isNetwork;
 
   @override
   String toString() => message;
@@ -54,10 +61,7 @@ class SecureUploadApi {
   static Future<String?> _currentUserToken() async =>
       FirebaseAuth.instance.currentUser?.getIdToken();
 
-  static MediaType _contentType(String path, SecureUploadKind kind) {
-    if (kind == SecureUploadKind.bloodRequestForm) {
-      return MediaType('application', 'pdf');
-    }
+  static MediaType _contentType(String path) {
     return path.toLowerCase().endsWith('.png')
         ? MediaType('image', 'png')
         : MediaType('image', 'jpeg');
@@ -95,7 +99,7 @@ class SecureUploadApi {
             await http.MultipartFile.fromPath(
               'file',
               file.path,
-              contentType: _contentType(file.path, kind),
+              contentType: _contentType(file.path),
             ),
           );
 
@@ -106,14 +110,17 @@ class SecureUploadApi {
     } on TimeoutException {
       throw const SecureUploadException(
         'The upload took too long. Check your connection and try again.',
+        isNetwork: true,
       );
     } on SocketException {
       throw const SecureUploadException(
         'Could not reach the Blood-Connect server. Check your connection.',
+        isNetwork: true,
       );
     } on http.ClientException {
       throw const SecureUploadException(
         'Could not reach the Blood-Connect server. Check your connection.',
+        isNetwork: true,
       );
     }
 

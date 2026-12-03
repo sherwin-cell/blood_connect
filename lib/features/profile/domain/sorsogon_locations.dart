@@ -19,6 +19,11 @@ const nationalityOptions = <String>[
 const genderOptions = <String>['Male', 'Female', 'Prefer not to say'];
 
 /// Municipalities of Sorsogon and their barangays.
+/// Sorsogon's municipalities (and Sorsogon City), alphabetical: the keys of
+/// [sorsogonBarangays].
+final List<String> sorsogonMunicipalities = sorsogonBarangays.keys.toList()
+  ..sort();
+
 const sorsogonBarangays = <String, List<String>>{
   'Barcelona': [
     "Alegria",

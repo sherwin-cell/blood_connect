@@ -2,6 +2,10 @@ import '../../../../core/constants/statuses.dart';
 
 class RequestIdVerificationData {
   final String? idType;
+
+  /// The number printed on the ID, as typed by the user. The backend checks
+  /// that it is on the ID and that no other account has registered it.
+  final String? idNumber;
   final String? frontIdImage;
   final String? backIdImage;
   final String? validationStatus;
@@ -9,6 +13,7 @@ class RequestIdVerificationData {
 
   const RequestIdVerificationData({
     this.idType,
+    this.idNumber,
     this.frontIdImage,
     this.backIdImage,
     this.validationStatus,
@@ -33,6 +38,7 @@ class RequestIdVerificationData {
 
   RequestIdVerificationData copyWith({
     String? idType,
+    String? idNumber,
     String? frontIdImage,
     String? backIdImage,
     String? validationStatus,
@@ -40,6 +46,7 @@ class RequestIdVerificationData {
   }) {
     return RequestIdVerificationData(
       idType: idType ?? this.idType,
+      idNumber: idNumber ?? this.idNumber,
       frontIdImage: frontIdImage ?? this.frontIdImage,
       backIdImage: backIdImage ?? this.backIdImage,
       validationStatus: validationStatus ?? this.validationStatus,
@@ -53,6 +60,7 @@ class RequestIdVerificationData {
   }) {
     return {
       'idType': idType,
+      'idNumber': idNumber,
       'frontIdImageUrl': frontIdImageUrl,
       'backIdImageUrl': backIdImageUrl,
       'validationStatus': validationStatus ?? 'pending',
