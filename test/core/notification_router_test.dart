@@ -32,7 +32,11 @@ void main() {
       );
       expect(
         NotificationRouter.routeFor({'type': 'announcement'}),
-        NotificationRoute.home,
+        NotificationRoute.announcements,
+      );
+      expect(
+        NotificationRouter.routeFor({'route': 'announcements'}),
+        'announcements',
       );
       expect(
         NotificationRouter.routeFor({'type': 'donor_application_approved'}),

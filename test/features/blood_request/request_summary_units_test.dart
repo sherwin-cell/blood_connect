@@ -34,10 +34,10 @@ void main() {
     expect(covered.units, 0);
     expect(covered.isOpen, isFalse);
 
-    final lists = BloodRequestLists.from([
+    final matched = BloodRequestLists.matched([
       covered,
       summary({'outstandingUnits': 2}, 'r2'),
-    ], donorBloodType: 'A+');
-    expect([for (final r in lists.matched) r.id], ['r2']);
+    ], donationTypes: {'A+'});
+    expect([for (final r in matched) r.id], ['r2']);
   });
 }

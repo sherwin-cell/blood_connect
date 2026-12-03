@@ -9,7 +9,9 @@ import '../../../../core/constants/statuses.dart';
 import '../../../../core/utils/streams.dart';
 import '../../../../core/widgets/pill_switcher.dart';
 import '../../../donor/domain/donor_status_card.dart';
+import '../../../donor/presentation/screens/my_donor_application_screen.dart';
 import '../../../donor/presentation/widgets/donor_status_card.dart';
+import '../../../history/domain/donor_application_history.dart';
 import '../../../history/domain/history_entries.dart';
 
 const _softRed = Color(0xFFFDECEC);
@@ -41,6 +43,7 @@ class _HistoryTabViewState extends State<HistoryTabView> {
   String? _uid;
   Stream<List<RequestHistoryEntry>>? _requests;
   Stream<DonationHistory>? _donations;
+  Stream<List<DonorApplicationHistoryEntry>>? _applications;
 
   @override
   void initState() {
@@ -68,25 +71,67 @@ class _HistoryTabViewState extends State<HistoryTabView> {
         .snapshots();
     donor() => db.collection('donors').doc(uid).snapshots();
 
-    _donations = combineLatest2(offers, donor, (offerSnap, donorSnap) {
-      final donorData = donorSnap.data();
-      final entries = DonationHistoryEntry.combine(
+    // PRC's donation records (W15). A refused query (rules not deployed)
+    // must not hide the rest of the history.
+    Stream<List<MapEntry<String, Map<String, dynamic>>>> donationRecords() => db
+        .collection('donations')
+        .where('userId', isEqualTo: uid)
+        .snapshots()
+        .map((s) => [for (final d in s.docs) MapEntry(d.id, d.data())])
+        .handleError((Object _) {});
+
+    _donations = combineLatest2(
+      () => combineLatest2(offers, donor, (o, d) => (o, d)),
+      () async* {
+        yield const <MapEntry<String, Map<String, dynamic>>>[];
+        yield* donationRecords();
+      },
+      (pair, records) {
+        final (offerSnap, donorSnap) = pair;
+        final donorData = donorSnap.data();
+        final entries = DonationHistoryEntry.combine(
+          uid: uid,
+          offers: offerSnap.docs.map((d) => MapEntry(d.id, d.data())),
+          donor: donorData,
+          donations: records,
+        );
+        return (
+          entries: entries,
+          summary: DonationSummary.from(entries, donor: donorData),
+          status: donorData == null
+              ? null
+              : DonorStatusCardData.from(
+                  donor: donorData,
+                  offers: offerSnap.docs.map((d) => d.data()),
+                  entries: entries,
+                ),
+        );
+      },
+    );
+
+    // The latest application plus PRC's copies of closed ones (§3.2). A
+    // refused history query (rules not deployed yet) must not hide the
+    // latest application.
+    Stream<List<MapEntry<String, Map<String, dynamic>>>> closedApplications() =>
+        db
+            .collection('donor_application_history')
+            .where('userId', isEqualTo: uid)
+            .snapshots()
+            .map((s) => [for (final d in s.docs) MapEntry(d.id, d.data())])
+            .handleError((Object _) {});
+
+    _applications = combineLatest2(
+      donor,
+      () async* {
+        yield const <MapEntry<String, Map<String, dynamic>>>[];
+        yield* closedApplications();
+      },
+      (donorSnap, history) => DonorApplicationHistoryEntry.combine(
         uid: uid,
-        offers: offerSnap.docs.map((d) => MapEntry(d.id, d.data())),
-        donor: donorData,
-      );
-      return (
-        entries: entries,
-        summary: DonationSummary.from(entries, donor: donorData),
-        status: donorData == null
-            ? null
-            : DonorStatusCardData.from(
-                donor: donorData,
-                offers: offerSnap.docs.map((d) => d.data()),
-                entries: entries,
-              ),
-      );
-    });
+        donor: donorSnap.data(),
+        history: history,
+      ),
+    );
   }
 
   @override
@@ -94,11 +139,15 @@ class _HistoryTabViewState extends State<HistoryTabView> {
     if (_uid == null) {
       return const Center(child: Text('Please sign in to view your history.'));
     }
-    return HistoryView(requests: _requests!, donations: _donations!);
+    return HistoryView(
+      requests: _requests!,
+      donations: _donations!,
+      applications: _applications!,
+    );
   }
 }
 
-enum HistorySection { requests, donations }
+enum HistorySection { requests, donations, applications }
 
 /// The History layout, fed by streams so it can be tested without Firebase.
 class HistoryView extends StatefulWidget {
@@ -106,12 +155,16 @@ class HistoryView extends StatefulWidget {
     super.key,
     required this.requests,
     required this.donations,
+    this.applications,
     this.initialSection = HistorySection.requests,
     this.today,
   });
 
   final Stream<List<RequestHistoryEntry>> requests;
   final Stream<DonationHistory> donations;
+
+  /// Donor applications, latest and previous (§3.2); none when null.
+  final Stream<List<DonorApplicationHistoryEntry>>? applications;
   final HistorySection initialSection;
 
   /// Overrides "today" for the eligibility summary (tests).
@@ -141,7 +194,8 @@ class _HistoryViewState extends State<HistoryView> {
         ),
         const SizedBox(height: 4),
         const Text(
-          'View your previous blood requests and donation records.',
+          'View your previous blood requests, donations and donor '
+          'applications.',
           style: TextStyle(fontSize: 14, color: Colors.black54),
         ),
         const SizedBox(height: 16),
@@ -149,15 +203,22 @@ class _HistoryViewState extends State<HistoryView> {
           options: const [
             (HistorySection.requests, 'Blood Request'),
             (HistorySection.donations, 'Donation'),
+            (HistorySection.applications, 'Donor Application'),
           ],
           selected: _section,
           onChanged: (s) => setState(() => _section = s),
         ),
         const SizedBox(height: 20),
-        if (_section == HistorySection.requests)
-          _RequestHistory(stream: widget.requests)
-        else
-          _DonationHistory(stream: widget.donations, today: widget.today),
+        switch (_section) {
+          HistorySection.requests => _RequestHistory(stream: widget.requests),
+          HistorySection.donations => _DonationHistory(
+            stream: widget.donations,
+            today: widget.today,
+          ),
+          HistorySection.applications => _ApplicationHistory(
+            stream: widget.applications ?? Stream.value(const []),
+          ),
+        },
       ],
     );
   }
@@ -279,6 +340,132 @@ void _showRequestDetails(BuildContext context, RequestHistoryEntry e) {
 }
 
 // ---------------------------------------------------------------------------
+// Donor application history (Official Workflow §3.2)
+// ---------------------------------------------------------------------------
+
+class _ApplicationHistory extends StatelessWidget {
+  const _ApplicationHistory({required this.stream});
+
+  final Stream<List<DonorApplicationHistoryEntry>> stream;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _SectionTitle('Donor Application History'),
+        StreamBuilder<List<DonorApplicationHistoryEntry>>(
+          stream: stream,
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              debugPrint('Application history failed: ${snapshot.error}');
+              return const _Message(
+                'Could not load your donor applications. '
+                'Please try again later.',
+              );
+            }
+            if (!snapshot.hasData) return const _Loading();
+            final entries = snapshot.data!;
+            if (entries.isEmpty) {
+              return const _EmptyState(
+                icon: Icons.assignment_outlined,
+                title: 'No donor applications',
+                message:
+                    'Your donor applications, including rejected and '
+                    'cancelled ones, will appear here.',
+              );
+            }
+            return Column(
+              children: [
+                for (final entry in entries)
+                  _HistoryCard(
+                    icon: Icons.assignment_ind_outlined,
+                    reference: entry.isCurrent
+                        ? 'Donor Application (latest)'
+                        : 'Donor Application',
+                    summary: _declaredLabel(entry.declaredBloodType),
+                    place: prcFacility,
+                    date: entry.appliedAt,
+                    badge: _applicationBadge(entry.status),
+                    onTap: () => _showApplicationDetails(context, entry),
+                  ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 12),
+        const _FooterNote(
+          'Previous applications stay here, including rejected and '
+          'cancelled ones.',
+        ),
+      ],
+    );
+  }
+}
+
+String _declaredLabel(String? type) {
+  final t = type?.trim() ?? '';
+  return t.isEmpty || t.toLowerCase() == 'unknown'
+      ? 'Blood type declared: Unknown'
+      : 'Blood type declared: ${t.toUpperCase()}';
+}
+
+_Badge _applicationBadge(String status) => switch (status) {
+  'pending' => const _Badge('Under Review', _BadgeTone.amber),
+  'approved' => const _Badge('Approved', _BadgeTone.green),
+  'active' => const _Badge('Active Donor', _BadgeTone.green),
+  'cancellation_requested' => const _Badge(
+    'Cancellation Requested',
+    _BadgeTone.amber,
+  ),
+  'rejected' => const _Badge('Not Approved', _BadgeTone.red),
+  'cancelled' => const _Badge('Cancelled', _BadgeTone.red),
+  'withdrawn' => const _Badge('Stopped Donating', _BadgeTone.neutral),
+  _ => const _Badge('Submitted', _BadgeTone.neutral),
+};
+
+void _showApplicationDetails(
+  BuildContext context,
+  DonorApplicationHistoryEntry e,
+) {
+  if (e.isCurrent && !e.isClosed) {
+    // The open application: its full read-only view with the next steps.
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid != null) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => MyDonorApplicationScreen(userId: uid),
+        ),
+      );
+      return;
+    }
+  }
+  _showDetails(
+    context,
+    title: 'Donor Application',
+    reference: e.isCurrent ? 'Latest application' : 'Previous application',
+    badge: _applicationBadge(e.status),
+    rows: [
+      ('Submitted on', _formatDate(e.appliedAt)),
+      ('Blood type declared', _declaredLabel(e.declaredBloodType).split(': ').last),
+      if (e.decidedAt != null)
+        (
+          e.status == 'cancelled' ? 'Cancelled on' : 'Decided on',
+          _formatDate(e.decidedAt),
+        ),
+      if (e.reason != null)
+        (
+          e.status == 'rejected' ? 'Reason from PRC' : 'Your reason',
+          e.reason!,
+        ),
+      if (e.prcNote != null) ('Note from PRC', e.prcNote!),
+      if (e.reapplicationAllowed != null)
+        ('May apply again', e.reapplicationAllowed! ? 'Yes' : 'No'),
+    ],
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Donation history
 // ---------------------------------------------------------------------------
 
@@ -383,6 +570,8 @@ void _showDonationDetails(BuildContext context, DonationHistoryEntry e) {
       ('Date', _formatDate(e.date)),
       if (e.source == DonationSource.donorActivation)
         ('Recorded as', 'First donation (donor activation)'),
+      if (e.source == DonationSource.donationRecord)
+        ('Recorded by', 'PRC-Sorsogon at your visit'),
       if (e.requestId != null) ('Request ID', e.requestId!),
       if (e.notes != null) ('Notes', e.notes!),
     ],

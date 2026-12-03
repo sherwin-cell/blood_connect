@@ -130,34 +130,73 @@ void main() {
     });
   });
 
-  testWidgets('List: locked rows show no hospital and offer Refer', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1200, 2400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: CompatibleRequestsScreen(
-          donorBloodType: 'A+',
-          requests: Stream.value([
-            request('match', 'A+'),
-            request('lock', 'O-'),
-          ]),
-          offerState: Stream.value(donor('A+')),
-          offer: (_) async {},
+  group('Blood Requests list (Official Workflow §4.3)', () {
+    Future<void> pumpList(
+      WidgetTester tester,
+      List<RequestSummary> requests,
+      DonorOfferState state,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CompatibleRequestsScreen(
+            requests: Stream.value(requests),
+            offerState: Stream.value(state),
+            offer: (_) async {},
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
+    }
 
-    expect(find.textContaining(hospital), findsNothing);
-    expect(find.byKey(const Key('refer-lock')), findsOneWidget);
-    expect(find.byKey(const Key('refer-match')), findsNothing);
+    testWidgets('lists only requests matching the available donation', (
+      tester,
+    ) async {
+      final match = request('match', 'A+');
+      final other = request('other', 'O-');
+      await pumpList(tester, [match, other], donor('A+'));
 
-    await tester.tap(find.byKey(const Key('refer-lock')));
-    await tester.pumpAndSettle();
-    expect(find.byType(ReferFriendScreen), findsOneWidget);
+      expect(find.text(match.reference), findsOneWidget);
+      expect(find.text(other.reference), findsNothing);
+      expect(find.textContaining(hospital), findsNothing);
+      expect(find.byKey(const Key('refer-other')), findsNothing);
+      expect(find.text('Other Blood Requests'), findsNothing);
+    });
+
+    testWidgets('no available donation: a notice and no requests', (
+      tester,
+    ) async {
+      final match = request('match', 'A+');
+      // Approved donor, application type A+, but no donation recorded yet.
+      const noDonation = DonorOfferState(
+        donor: {'donorStatus': 'approved', 'bloodType': 'A+'},
+      );
+      await pumpList(tester, [match], noDonation);
+
+      expect(find.text(match.reference), findsNothing);
+      expect(
+        find.textContaining('PRC confirms your donation is available'),
+        findsWidgets,
+      );
+    });
+
+    test('matches on the donation type, not the application type', () {
+      final lists = BloodRequestLists.matched(
+        [request('a', 'A+'), request('b', 'B+')],
+        donationTypes: {'B+'},
+      );
+      expect([for (final r in lists) r.id], ['b']);
+    });
+
+    test("leaves out the donor's own requests", () {
+      final lists = BloodRequestLists.matched(
+        [request('mine', 'A+'), request('theirs', 'A+')],
+        donationTypes: {'A+'},
+        ownRequestIds: {'mine'},
+      );
+      expect([for (final r in lists) r.id], ['theirs']);
+    });
   });
 }

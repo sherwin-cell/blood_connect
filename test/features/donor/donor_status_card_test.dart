@@ -87,6 +87,26 @@ void main() {
       expect(unknown.bloodType, 'Not yet known');
     });
 
+    test('PRC-confirmed blood type wins over the application (§3.4)', () {
+      // Applied with "I don't know my blood type yet"; PRC typed it at the
+      // visit. Approved but not yet activated (first donation pending lab).
+      final typed = card({
+        'donorStatus': 'approved',
+        'bloodType': 'Unknown',
+        'confirmedBloodType': 'ab-',
+      });
+      expect(typed.bloodType, 'AB-');
+      expect(typed.bloodTypeNote, 'Confirmed by PRC');
+
+      // PRC's blood typing differs from what the applicant declared.
+      final corrected = card({
+        ...activeDonor(bloodType: 'A+'),
+        'confirmedBloodType': 'O+',
+      });
+      expect(corrected.bloodType, 'O+');
+      expect(corrected.bloodTypeNote, 'Confirmed by PRC');
+    });
+
     test('matching status: confirmed beats pending beats none', () {
       expect(
         card(activeDonor(), [

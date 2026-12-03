@@ -41,9 +41,17 @@ class DonorStatusCardData {
     required Iterable<Map<String, dynamic>> offers,
     required List<DonationHistoryEntry> entries,
   }) {
-    final rawType = (donor?['bloodType'] ?? '').toString().trim();
+    // PRC's blood typing at the visit (§3.4) wins over the application,
+    // where the applicant may have answered "I don't know my blood type".
+    final confirmedType = (donor?['confirmedBloodType'] ?? '')
+        .toString()
+        .trim();
+    final declaredType = (donor?['bloodType'] ?? '').toString().trim();
+    final rawType = confirmedType.isNotEmpty ? confirmedType : declaredType;
     final known = rawType.isNotEmpty && rawType.toLowerCase() != 'unknown';
-    final activated = donor?['isDonor'] == true;
+    // Older activated donors have no confirmedBloodType: PRC confirmed the
+    // application's type when activating them.
+    final activated = confirmedType.isNotEmpty || donor?['isDonor'] == true;
 
     DateTime? last = readHistoryDate(donor?['lastDonationDate']);
     for (final e in entries) {

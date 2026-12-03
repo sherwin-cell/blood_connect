@@ -4,102 +4,59 @@ import 'package:flutter/material.dart';
 import '../../../blood_request/domain/request_summary.dart';
 import '../../../blood_request/presentation/screens/blood_request_detail_screen.dart';
 import '../../../blood_request/presentation/widgets/request_progress_widgets.dart';
-import '../../../referral/presentation/refer_friend_screen.dart';
 import '../../data/repositories/donor_repository_impl.dart';
 import '../donor_offer_state.dart';
 
 const _green = Color(0xFF2E7D32);
 const _softGreen = Color(0xFFE8F5E9);
-const _blue = Color(0xFF1565C0);
-const _softBlue = Color(0xFFE3F2FD);
 
-const allBloodTypes = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
-
-/// Sort orders for the view-only list.
-enum RequestSort {
-  nearestDate('Nearest Date'),
-  newest('Newest First'),
-  urgentFirst('Urgent First');
-
-  const RequestSort(this.label);
-  final String label;
-}
-
-/// Splits open requests into ones the donor can respond to (exactly their
-/// blood type, as firestore.rules require) and read-only ones. The user's
-/// own requests are left out of both.
+/// The approved requests a donor's available donations can support
+/// (Official Workflow §4.2-§4.3): open, not the donor's own, and needing the
+/// PRC-confirmed blood type of one of those donations. Nearest date first.
 class BloodRequestLists {
-  BloodRequestLists._(this.matched, this.viewOnly);
+  BloodRequestLists._();
 
-  final List<RequestSummary> matched;
-  final List<RequestSummary> viewOnly;
-
-  factory BloodRequestLists.from(
+  static List<RequestSummary> matched(
     List<RequestSummary> all, {
-    required String donorBloodType,
+    required Set<String> donationTypes,
     Set<String> ownRequestIds = const {},
-    String? bloodTypeFilter,
-    RequestSort sort = RequestSort.nearestDate,
-    bool urgentOnly = false,
   }) {
-    final type = donorBloodType.trim().toUpperCase();
-    final open = [
+    final types = {for (final t in donationTypes) t.trim().toUpperCase()};
+    return [
       for (final r in all)
-        if (r.isOpen && !ownRequestIds.contains(r.id)) r,
-    ];
-    final matched = [
-      for (final r in open)
-        if (r.bloodType == type) r,
-    ]..sort((a, b) => compare(RequestSort.nearestDate, a, b));
-    final viewOnly = [
-      for (final r in open)
-        if (r.bloodType != type &&
-            (bloodTypeFilter == null || r.bloodType == bloodTypeFilter) &&
-            (!urgentOnly || r.isUrgent))
+        if (r.isOpen &&
+            !ownRequestIds.contains(r.id) &&
+            types.contains(r.bloodType.trim().toUpperCase()))
           r,
-    ]..sort((a, b) => compare(sort, a, b));
-    return BloodRequestLists._(matched, viewOnly);
+    ]..sort(compare);
   }
 
   static final _far = DateTime(9999);
   static final _epoch = DateTime.fromMillisecondsSinceEpoch(0);
 
-  static int compare(RequestSort sort, RequestSummary a, RequestSummary b) {
-    int newest() => (b.createdAt ?? _epoch).compareTo(a.createdAt ?? _epoch);
-    int nearest() {
-      final c = (a.neededBy ?? _far).compareTo(b.neededBy ?? _far);
-      return c != 0 ? c : newest();
-    }
-
-    switch (sort) {
-      case RequestSort.nearestDate:
-        return nearest();
-      case RequestSort.newest:
-        return newest();
-      case RequestSort.urgentFirst:
-        if (a.isUrgent != b.isUrgent) return a.isUrgent ? -1 : 1;
-        return nearest();
-    }
+  /// Nearest required date first, then newest.
+  static int compare(RequestSummary a, RequestSummary b) {
+    final c = (a.neededBy ?? _far).compareTo(b.neededBy ?? _far);
+    if (c != 0) return c;
+    return (b.createdAt ?? _epoch).compareTo(a.createdAt ?? _epoch);
   }
 }
 
-/// Matching Center > Blood Requester: approved requests from the anonymised
-/// `request_summaries`.
+/// Matching Center > Blood Requests (Official Workflow §4.3, §6.1 #8).
 ///
-/// Requests with the donor's blood type are listed under "Matched Blood
-/// Requests" and open [BloodRequestDetailScreen], where the donor offers via
-/// [DonationApi.respond] with an available donation. Other blood types are shown
-/// read-only with a lock: firestore.rules reject offers on them.
+/// Lists only approved requests that match the donor's already-collected,
+/// PRC-confirmed available donations. A donor with no available donation
+/// sees why, and no requests: Blood-Connect does not match a requester with
+/// someone who has only expressed willingness to donate (§4.1). Requests
+/// open [BloodRequestDetailScreen], where the donor responds via
+/// [DonationApi.respond].
 class CompatibleRequestsScreen extends StatefulWidget {
   const CompatibleRequestsScreen({
     super.key,
-    required this.donorBloodType,
     this.requests,
     this.offerState,
     this.offer,
   });
-
-  final String donorBloodType;
 
   /// Test hooks; default to Firestore.
   final Stream<List<RequestSummary>>? requests;
@@ -118,16 +75,12 @@ class _CompatibleRequestsScreenState extends State<CompatibleRequestsScreen> {
   DonorRepositoryImpl? _repo;
   DonorRepositoryImpl get _repository => _repo ??= DonorRepositoryImpl();
 
-  late final String _bloodType = widget.donorBloodType.trim().toUpperCase();
   late final Stream<List<RequestSummary>> _requests =
       widget.requests ?? _repository.openSummaries();
   late final Stream<DonorOfferState>? _state =
       widget.offerState ?? _defaultState();
 
   bool _expanded = false;
-  String? _typeFilter;
-  RequestSort _sort = RequestSort.nearestDate;
-  bool _urgentOnly = false;
 
   Stream<DonorOfferState>? _defaultState() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
@@ -167,8 +120,7 @@ class _CompatibleRequestsScreenState extends State<CompatibleRequestsScreen> {
             ),
             SizedBox(height: 2),
             Text(
-              'Browse and respond to approved blood requests from '
-              'PRC-Sorsogon.',
+              'Approved requests that match your donated blood.',
               style: TextStyle(fontSize: 12, color: Colors.black54),
             ),
           ],
@@ -178,84 +130,61 @@ class _CompatibleRequestsScreenState extends State<CompatibleRequestsScreen> {
         stream: _state,
         builder: (context, stateSnap) {
           final state = stateSnap.data;
-          return StreamBuilder<List<RequestSummary>>(
-            stream: _requests,
-            builder: (context, snapshot) {
-              final children = <Widget>[
-                const _HelpBanner(),
-                if (state?.blockingReason != null) ...[
-                  const SizedBox(height: 10),
-                  _Notice(state!.blockingReason!),
-                ],
-                const SizedBox(height: 16),
-              ];
+          final children = <Widget>[const _HelpBanner(), const SizedBox(height: 16)];
 
-              if (snapshot.hasError) {
-                debugPrint('Blood requests failed: ${snapshot.error}');
-                children.add(
-                  const _Notice(
-                    'Could not load blood requests. Please try again later.',
-                  ),
-                );
-              } else if (!snapshot.hasData) {
-                children.add(
-                  const Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Center(
-                      child: CircularProgressIndicator(color: requestRed),
-                    ),
-                  ),
-                );
-              } else {
-                final lists = BloodRequestLists.from(
-                  snapshot.data!,
-                  donorBloodType: _bloodType,
-                  ownRequestIds: state?.ownRequestIds ?? const {},
-                  bloodTypeFilter: _typeFilter,
-                  sort: _sort,
-                  urgentOnly: _urgentOnly,
-                );
-                children.addAll([
-                  _matchedCard(lists.matched, state),
-                  const SizedBox(height: 20),
-                  const Text(
-                    'Other Blood Requests',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  _filters(),
-                  const SizedBox(height: 10),
-                  if (lists.viewOnly.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 16),
-                      child: Text(
-                        'No other blood requests match these filters.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.black54),
-                      ),
-                    )
-                  else
-                    for (final r in lists.viewOnly) _ViewOnlyRow(r),
-                  const SizedBox(height: 8),
-                  const _ViewOnlyInfo(),
-                ]);
-              }
+          if (state == null) {
+            children.add(_loading());
+          } else if (state.blockingReason != null) {
+            // No available donation (or not taking part): no requests.
+            children.add(_Notice(state.blockingReason!));
+          } else {
+            children.add(
+              StreamBuilder<List<RequestSummary>>(
+                stream: _requests,
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    debugPrint('Blood requests failed: ${snapshot.error}');
+                    return const _Notice(
+                      'Could not load blood requests. Please try again later.',
+                    );
+                  }
+                  if (!snapshot.hasData) return _loading();
+                  final matched = BloodRequestLists.matched(
+                    snapshot.data!,
+                    donationTypes: _donationTypes(state),
+                    ownRequestIds: state.ownRequestIds,
+                  );
+                  return _matchedCard(matched, state);
+                },
+              ),
+            );
+          }
 
-              return ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-                children: children,
-              );
-            },
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+            children: children,
           );
         },
       ),
     );
   }
 
-  Widget _matchedCard(List<RequestSummary> matched, DonorOfferState? state) {
+  static Set<String> _donationTypes(DonorOfferState state) => {
+    for (final d in state.availableDonations)
+      if ((d['confirmedBloodType'] ?? '').toString().trim().isNotEmpty)
+        d['confirmedBloodType'].toString().trim().toUpperCase(),
+  };
+
+  Widget _loading() => const Padding(
+    padding: EdgeInsets.all(32),
+    child: Center(child: CircularProgressIndicator(color: requestRed)),
+  );
+
+  Widget _matchedCard(List<RequestSummary> matched, DonorOfferState state) {
     const limit = CompatibleRequestsScreen.collapsedCount;
     final hidden = matched.length - limit;
     final shown = _expanded || hidden <= 0 ? matched : matched.take(limit);
+    final types = (_donationTypes(state).toList()..sort()).join(', ');
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -266,15 +195,15 @@ class _CompatibleRequestsScreenState extends State<CompatibleRequestsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Row(
+          Row(
             children: [
-              Icon(Icons.check_circle, color: _green),
-              SizedBox(width: 8),
+              const Icon(Icons.check_circle, color: _green),
+              const SizedBox(width: 8),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    const Text(
                       'Matched Blood Requests',
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
@@ -282,8 +211,11 @@ class _CompatibleRequestsScreenState extends State<CompatibleRequestsScreen> {
                       ),
                     ),
                     Text(
-                      'Requests that match your blood type.',
-                      style: TextStyle(fontSize: 12, color: Colors.black54),
+                      'Requests that need your donated $types blood.',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Colors.black54,
+                      ),
                     ),
                   ],
                 ),
@@ -293,15 +225,15 @@ class _CompatibleRequestsScreenState extends State<CompatibleRequestsScreen> {
           const SizedBox(height: 12),
           if (matched.isEmpty)
             Text(
-              'No $_bloodType blood requests right now. We will notify you '
-              'when one is posted.',
+              'No approved request needs $types blood right now. We will '
+              'notify you when one does.',
               style: const TextStyle(fontSize: 13, color: Colors.black54),
             )
           else
             for (final r in shown)
               _MatchedRow(
                 request: r,
-                offered: state?.hasOffered(r.id) ?? false,
+                chosen: state.hasOffered(r.id),
                 onTap: () => _open(r),
               ),
           if (hidden > 0)
@@ -313,66 +245,6 @@ class _CompatibleRequestsScreenState extends State<CompatibleRequestsScreen> {
             ),
         ],
       ),
-    );
-  }
-
-  Widget _filters() {
-    final types = [
-      for (final t in allBloodTypes)
-        if (t != _bloodType) t,
-    ];
-    return Row(
-      children: [
-        Expanded(
-          child: _DropdownBox(
-            child: DropdownButton<String?>(
-              key: const Key('blood-type-filter'),
-              value: _typeFilter,
-              isExpanded: true,
-              underline: const SizedBox.shrink(),
-              items: [
-                const DropdownMenuItem(child: Text('All Blood Types')),
-                for (final t in types)
-                  DropdownMenuItem(value: t, child: Text(t)),
-              ],
-              onChanged: (v) => setState(() => _typeFilter = v),
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _DropdownBox(
-            child: DropdownButton<RequestSort>(
-              key: const Key('sort-filter'),
-              value: _sort,
-              isExpanded: true,
-              underline: const SizedBox.shrink(),
-              items: [
-                for (final s in RequestSort.values)
-                  DropdownMenuItem(value: s, child: Text(s.label)),
-              ],
-              onChanged: (v) => setState(() => _sort = v ?? _sort),
-            ),
-          ),
-        ),
-        const SizedBox(width: 4),
-        PopupMenuButton<String>(
-          key: const Key('more-filters'),
-          tooltip: 'Filter options',
-          icon: Icon(
-            Icons.tune,
-            color: _urgentOnly ? requestRed : Colors.black54,
-          ),
-          onSelected: (_) => setState(() => _urgentOnly = !_urgentOnly),
-          itemBuilder: (_) => [
-            CheckedPopupMenuItem(
-              value: 'urgent',
-              checked: _urgentOnly,
-              child: const Text('Urgent only'),
-            ),
-          ],
-        ),
-      ],
     );
   }
 }
@@ -405,8 +277,9 @@ class _HelpBanner extends StatelessWidget {
               ),
               SizedBox(height: 4),
               Text(
-                'Below are blood requests that need donors. You may respond '
-                'to a request if you are willing to donate.',
+                'After you give blood at PRC-Sorsogon and PRC confirms it is '
+                'available, the approved requests it can support are listed '
+                'here. Choose the one you want your donation to go to.',
                 style: TextStyle(fontSize: 13),
               ),
             ],
@@ -420,12 +293,12 @@ class _HelpBanner extends StatelessWidget {
 class _MatchedRow extends StatelessWidget {
   const _MatchedRow({
     required this.request,
-    required this.offered,
+    required this.chosen,
     required this.onTap,
   });
 
   final RequestSummary request;
-  final bool offered;
+  final bool chosen;
   final VoidCallback onTap;
 
   @override
@@ -441,10 +314,10 @@ class _MatchedRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             children: [
-              const _Drop(color: requestRed, background: requestSoftRed),
+              const _Drop(),
               const SizedBox(width: 12),
               Expanded(child: _RowText(request)),
-              if (offered)
+              if (chosen)
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,
@@ -460,7 +333,7 @@ class _MatchedRow extends StatelessWidget {
                       Icon(Icons.check, size: 14, color: _green),
                       SizedBox(width: 4),
                       Text(
-                        'Offer Sent',
+                        'Request Chosen',
                         style: TextStyle(
                           fontSize: 11,
                           color: _green,
@@ -475,51 +348,6 @@ class _MatchedRow extends StatelessWidget {
           ),
         ),
       ),
-    ),
-  );
-}
-
-class _ViewOnlyRow extends StatelessWidget {
-  const _ViewOnlyRow(this.request);
-
-  final RequestSummary request;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.only(bottom: 8),
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: Colors.black12),
-    ),
-    // Limited information only (reference, blood type, units, urgency; no
-    // hospital) and Refer a Friend instead of an offer (Chapter 3, Sprint 7).
-    child: Row(
-      children: [
-        _Drop(color: Colors.grey.shade600, background: Colors.grey.shade200),
-        const SizedBox(width: 12),
-        Expanded(child: _RowText(request)),
-        Icon(
-          Icons.lock_outline,
-          color: Colors.grey.shade500,
-          semanticLabel: 'View only',
-        ),
-        const SizedBox(width: 4),
-        TextButton.icon(
-          key: Key('refer-${request.id}'),
-          onPressed: () => Navigator.of(
-            context,
-          ).push(MaterialPageRoute(builder: (_) => const ReferFriendScreen())),
-          style: TextButton.styleFrom(
-            foregroundColor: requestRed,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            visualDensity: VisualDensity.compact,
-          ),
-          icon: const Icon(Icons.group_add_outlined, size: 18),
-          label: const Text('Refer', style: TextStyle(fontSize: 12)),
-        ),
-      ],
     ),
   );
 }
@@ -558,75 +386,17 @@ class _RowText extends StatelessWidget {
 }
 
 class _Drop extends StatelessWidget {
-  const _Drop({required this.color, required this.background});
-
-  final Color color;
-  final Color background;
+  const _Drop();
 
   @override
   Widget build(BuildContext context) => Container(
     width: 40,
     height: 40,
-    decoration: BoxDecoration(color: background, shape: BoxShape.circle),
-    child: Icon(Icons.water_drop, color: color, size: 22),
-  );
-}
-
-class _DropdownBox extends StatelessWidget {
-  const _DropdownBox({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    height: 44,
-    padding: const EdgeInsets.symmetric(horizontal: 10),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(10),
-      border: Border.all(color: Colors.black12),
+    decoration: const BoxDecoration(
+      color: requestSoftRed,
+      shape: BoxShape.circle,
     ),
-    child: DropdownButtonHideUnderline(child: child),
-  );
-}
-
-class _ViewOnlyInfo extends StatelessWidget {
-  const _ViewOnlyInfo();
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: _softBlue,
-      borderRadius: BorderRadius.circular(14),
-    ),
-    child: const Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(Icons.info_outline, color: _blue),
-        SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'View-Only Requests',
-                style: TextStyle(fontWeight: FontWeight.bold, color: _blue),
-              ),
-              SizedBox(height: 4),
-              Text(
-                'Requests marked with a lock need a different blood type. '
-                'Following PRC matching rules, you can only respond to '
-                'requests that match your blood type. Their hospital and '
-                'other details are hidden, but you can tap Refer to invite '
-                'a friend to Blood-Connect.',
-                style: TextStyle(fontSize: 13),
-              ),
-            ],
-          ),
-        ),
-      ],
-    ),
+    child: const Icon(Icons.water_drop, color: requestRed, size: 22),
   );
 }
 

@@ -2,13 +2,14 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
-import '../../../../core/config/feature_flags.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../profile/domain/user_profile_model.dart';
 import '../../../blood_request/presentation/screens/post_blood_request_welcome_screen.dart';
 import '../../../donor/presentation/screens/compatible_requests_screen.dart';
 import '../../../donor/presentation/screens/apply_donor_welcomescreen.dart';
 import '../../../donor/presentation/screens/matched_donors_screen.dart';
+import '../../../donor/presentation/screens/my_donor_application_screen.dart';
+import '../../../donor/domain/donor_application_gate.dart';
 import '../../../chat/presentation/screens/prc_chat_room_screen.dart';
 import '../../../announcements/presentation/screens/announcements_screen.dart';
 import '../../../help/presentation/help_guides_screen.dart';
@@ -46,6 +47,79 @@ class HomeTabView extends StatelessWidget {
       destination: destinationScreen,
       actionName: actionName,
       profile: profile,
+    );
+  }
+
+  /// One donor application per person (Official Workflow §3.1-3.2): an
+  /// existing application opens a message instead of a new form.
+  Future<void> _openDonorApplication(BuildContext context) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      await _checkVerificationAndNavigate(
+        context,
+        destinationScreen: const ApplyDonorWelcomeScreen(),
+        actionName: 'apply as a blood donor',
+      );
+      return;
+    }
+    Map<String, dynamic>? donor;
+    try {
+      donor =
+          (await FirebaseFirestore.instance
+                  .collection('donors')
+                  .doc(user.uid)
+                  .get())
+              .data();
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not check your donor application: $e')),
+      );
+      return;
+    }
+    if (!context.mounted) return;
+    final reason = DonorApplicationGate.blockReason(donor);
+    if (reason != null) {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text(
+            'You already have a donor application',
+            style: TextStyle(
+              color: AppColors.primaryRed,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          content: Text(reason, style: const TextStyle(fontSize: 13)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+            TextButton(
+              key: const ValueKey('openMyDonorApplication'),
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => MyDonorApplicationScreen(userId: user.uid),
+                  ),
+                );
+              },
+              child: const Text(
+                'My Donor Application',
+                style: TextStyle(color: AppColors.primaryRed),
+              ),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    await _checkVerificationAndNavigate(
+      context,
+      destinationScreen: const ApplyDonorWelcomeScreen(),
+      actionName: 'apply as a blood donor',
     );
   }
 
@@ -149,15 +223,7 @@ class HomeTabView extends StatelessWidget {
             iconColor: Colors.orange.shade400,
             buttonColor: Colors.green.shade50,
             buttonTextColor: Colors.green.shade700,
-            onPressed: () {
-              debugPrint('========== APPLY DONOR PRESSED ==========');
-
-              _checkVerificationAndNavigate(
-                context,
-                destinationScreen: const ApplyDonorWelcomeScreen(),
-                actionName: 'apply as a blood donor',
-              );
-            },
+            onPressed: () => _openDonorApplication(context),
           ),
         ),
       ],
@@ -274,11 +340,11 @@ class HomeTabView extends StatelessWidget {
         const SizedBox(width: 12),
         Expanded(
           child: _buildMatchingCard(
-            title: 'Blood Requester',
-            subtitle: 'View approved blood requests matching your donor type.',
+            title: 'Blood Requests',
+            subtitle: 'Approved requests that match your donated blood.',
             icon: Icons.bloodtype_outlined,
             onTap: () {
-              debugPrint('========== BLOOD REQUESTER PRESSED ==========');
+              debugPrint('========== BLOOD REQUESTS PRESSED ==========');
 
               _openBloodRequester(context);
             },
@@ -308,11 +374,12 @@ class HomeTabView extends StatelessWidget {
   }
 
   // ============================================================
-  // BLOOD REQUESTER
+  // BLOOD REQUESTS
   // ============================================================
 
-  /// Open requests matching the donor's blood type. Only approved,
-  /// available donors past their next eligible date may open it.
+  /// Approved requests matching the donor's already-collected, PRC-confirmed
+  /// available donations (Official Workflow §4.3). Needs a donor application
+  /// that is approved and still taking part.
   Future<void> _openBloodRequester(BuildContext context) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
@@ -361,36 +428,11 @@ class HomeTabView extends StatelessWidget {
         return;
       }
 
-      // PRC-confirmed type first (set when PRC records the visit), else the
-      // type on the application. "Unknown" on the form is not a blood type.
-      final confirmedType = (donorData['confirmedBloodType'] ?? '')
-          .toString()
-          .trim()
-          .toUpperCase();
-      final formType = (donorData['bloodType'] ?? '')
-          .toString()
-          .trim()
-          .toUpperCase();
-      final donorBloodType = confirmedType.isNotEmpty
-          ? confirmedType
-          : (formType == 'UNKNOWN' ? '' : formType);
-      if (donorBloodType.isEmpty) {
-        _showMatchingMessage(
-          context,
-          title: 'Blood Type Unavailable',
-          message:
-              'Your blood type is not known yet. PRC-Sorsogon will confirm it '
-              'when you donate.',
-        );
-        return;
-      }
-
+      // The screen lists only requests matching the donor's available,
+      // PRC-confirmed donations, and explains when there are none (§4.3).
       await Navigator.push(
         context,
-        MaterialPageRoute(
-          builder: (_) =>
-              CompatibleRequestsScreen(donorBloodType: donorBloodType),
-        ),
+        MaterialPageRoute(builder: (_) => const CompatibleRequestsScreen()),
       );
     } catch (e) {
       if (context.mounted) {
@@ -568,18 +610,14 @@ class HomeTabView extends StatelessWidget {
             context,
           ).push(MaterialPageRoute(builder: (_) => const HelpGuidesScreen())),
         ),
-        // Hidden until announcements are finished (see FeatureFlags).
-        if (FeatureFlags.announcements) ...[
-          const SizedBox(width: 8),
-          _buildInfoServiceItem(
-            Icons.campaign_outlined,
-            'Announcements',
-            underDevelopment: true,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const AnnouncementsScreen()),
-            ),
+        const SizedBox(width: 8),
+        _buildInfoServiceItem(
+          Icons.campaign_outlined,
+          'Announcements',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const AnnouncementsScreen()),
           ),
-        ],
+        ),
       ],
     );
   }
@@ -592,7 +630,6 @@ class HomeTabView extends StatelessWidget {
     IconData icon,
     String label, {
     VoidCallback? onTap,
-    bool underDevelopment = false,
   }) {
     return Expanded(
       child: InkWell(
@@ -617,10 +654,6 @@ class HomeTabView extends StatelessWidget {
                   fontWeight: FontWeight.w500,
                 ),
               ),
-              if (underDevelopment) ...[
-                const SizedBox(height: 4),
-                const UnderDevelopmentBadge(compact: true),
-              ],
             ],
           ),
         ),

@@ -36,15 +36,16 @@ const helpSections = <HelpSection>[
       'PRC decides how long you wait between donations. After each '
           'donation, PRC records your next eligible donation date. You can '
           'see it on your Donor Status Card in History > Donation, and you '
-          'can offer to donate again from that date.',
+          'can book or walk in for your next visit from that date. Blood you '
+          'already gave can still be assigned to a request while you wait.',
     ),
     HelpTopic(
       'Can I donate to any blood request?',
-      'Blood-Connect matches donors to requests with exactly the same blood '
-          'type (for example, A+ to A+). You will only be able to offer on '
-          'requests that match your blood type. Requests for other blood '
-          'types show a lock and limited details; you can tap Refer to '
-          'invite a friend instead.',
+      'No. Blood-Connect lists only approved requests that need the same '
+          'blood type as your donated blood, as confirmed by PRC (for '
+          'example, A+ to A+). Each donation can go to one request only. To '
+          'help with other requests, you can invite friends with Refer a '
+          'Friend.',
     ),
     HelpTopic(
       'What can stop me from donating today?',
@@ -60,30 +61,38 @@ const helpSections = <HelpSection>[
       '1. Verify your account (valid ID, then a selfie).\n'
           '2. On the Home tab, tap Apply as Blood Donor and complete the steps '
           'and health questionnaire.\n'
-          '3. PRC reviews your application and schedules your screening.\n'
-          '4. Once PRC approves you, you can offer to help with matching '
-          'requests.',
+          '3. PRC reviews your application.\n'
+          '4. Once PRC approves you, visit PRC-Sorsogon as a walk-in or book a '
+          'visit. PRC screens you and, if you can donate, records your '
+          'donation.\n'
+          '5. When PRC confirms your donated blood is available, you can '
+          'choose a matching request for it.',
     ),
     HelpTopic(
-      'How do I offer to help with a request?',
-      'Open a matching request from Blood Requester in the Matching Center '
-          '(or from its notification), read the medical eligibility notice, '
-          'and confirm your offer. PRC reviews offers and confirms the donors '
-          'who will donate. You can follow your offers in the Activity tab '
-          'and withdraw one while PRC has not completed it.',
+      'How do I choose a request for my donated blood?',
+      'After PRC records your donation and confirms it is available, open '
+          'Blood Requests in the Matching Center (or the request '
+          'notification). Only approved requests that need your PRC-confirmed '
+          'blood type are listed. Open one and tap Respond with My Donated '
+          'Blood. Each donation goes to one request only, and PRC handles '
+          'the testing, processing and release. You can follow it in the '
+          'Activity tab.',
     ),
     HelpTopic(
       'Will the requester see my name?',
-      'No. When PRC confirms your offer, the requester sees only an '
-          'anonymous donor code (for example, DNR-0023) and your blood type, '
-          'never your name, contact details or photo. PRC coordinates the '
-          'donation with both of you.',
+      'No. When your donated blood is assigned to a request, the '
+          'requester sees only an anonymous donor code (for example, '
+          'DNR-0023), your PRC-confirmed blood type and the status, never '
+          'your name, contact details or photo. You and the requester never '
+          'contact each other; PRC-Sorsogon coordinates everything.',
     ),
     HelpTopic(
       'What happens after I donate?',
-      'PRC marks your offer as donated and records your next eligible date. '
-          'The donation then appears in History > Donation, together with '
-          'your Donor Status Card and total completed donations.',
+      'PRC records your donation and your next eligible date, and it '
+          'appears in History > Donation with your Donor Status Card. After '
+          'the lab test, PRC marks it available and you can choose a '
+          'matching request for it in Blood Requests. If PRC does not use '
+          'it for that request, it becomes available for another one.',
     ),
   ]),
   HelpSection('Requesting Blood', Icons.bloodtype_outlined, [

@@ -19,11 +19,16 @@ IdProfileCheckResult check(
   String? fullName,
   DateTime? birthDate,
   String? number,
+  // The app does not compare the birthday (IdProfileMatcher.checkBirthday is
+  // false: some accepted IDs have no date of birth). These cases still test
+  // the birthday comparison, which stays available, so they turn it on.
+  bool compareBirthday = true,
 }) => IdProfileMatcher.check(
   fullName: fullName ?? name,
   birthDate: birthDate ?? born,
   idTextLines: lines,
   idNumber: number,
+  compareBirthday: compareBirthday,
 );
 
 void main() {
@@ -285,8 +290,33 @@ void main() {
         fullName: name,
         birthDate: null,
         idTextLines: idText,
+        compareBirthday: true,
       ),
       IdProfileCheckResult.profileIncomplete,
+    );
+  });
+
+  test('by default the birthday is not compared (IDs without one)', () {
+    expect(IdProfileMatcher.checkBirthday, isFalse);
+    // A different or missing birthday, or an ID with no date at all.
+    expect(
+      check(idText, birthDate: DateTime(1991, 1, 15), compareBirthday: false),
+      IdProfileCheckResult.match,
+    );
+    expect(
+      IdProfileMatcher.check(
+        fullName: name,
+        birthDate: null,
+        idTextLines: idText,
+      ),
+      IdProfileCheckResult.match,
+    );
+    expect(
+      check([
+        'DELA CRUZ JUAN MIGUEL',
+        'REPUBLIC OF THE PHILIPPINES',
+      ], compareBirthday: false),
+      IdProfileCheckResult.match,
     );
   });
 }

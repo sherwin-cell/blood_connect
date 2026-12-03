@@ -1222,6 +1222,20 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // donor_application_history/{uid}_{applicationKey}: a copy PRC keeps of
+    // each donor application it closed (rejected, or cancellation
+    // confirmed), so previous applications stay in the applicant's History
+    // after a new application replaces donors/{uid} (Official Workflow §3.2).
+    // Written only by PRC, never changed afterwards.
+    match /donor_application_history/{entryId} {
+      allow read: if isAdmin()
+        || (isAuthenticated()
+            && resource.data.get('userId', '') == request.auth.uid);
+      allow create: if isAdmin();
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
     match /request_summaries/{requestId} {
       allow read: if isAuthenticated();
       allow write: if isAdmin();

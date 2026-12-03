@@ -88,4 +88,28 @@ void main() {
       'after submitting your application.',
     );
   });
+
+  testWidgets('active donor: workflow wording and PRC-confirmed type', (
+    tester,
+  ) async {
+    await pump(tester, {
+      ...submitted,
+      'applicationStatus': 'approved',
+      'isDonor': true,
+      'donorActivationStatus': 'active',
+      'bloodType': 'Unknown',
+      'confirmedBloodType': 'A+',
+    });
+
+    expect(find.text('Status: Active Donor'), findsOneWidget);
+    final list = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('PRC-confirmed blood type'),
+      200,
+      scrollable: list,
+    );
+    expect(find.text('A+'), findsWidgets);
+    expect(find.text('Unknown (PRC will confirm)'), findsOneWidget);
+    expect(find.text('Blood type you declared'), findsOneWidget);
+  });
 }

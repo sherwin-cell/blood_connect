@@ -137,3 +137,22 @@ Stream<List<AppointmentSlot>> watchUpcomingSlots(
               ),
             ),
     );
+
+/// Whether My Donor Application shows the visit card (walk in / book a visit).
+///
+/// Hidden while an active donor rests after a donation or a PRC deferral:
+/// it returns on the day before `nextEligibleDonationDate`, the first day the
+/// backend accepts a booking (the visit is the day after PRC confirms;
+/// blood_connect_backend appointments/model.py visit_request_problem). A
+/// booking already made is always shown so it can be followed or cancelled.
+bool showVisitCard(Map<String, dynamic> donor, {DateTime? now}) {
+  final nowPh = now ?? philippinesNow();
+  final today = isoDate(nowPh);
+  if (DonorAppointment.of(donor)?.isActive(today) ?? false) return true;
+  final next = donor['nextEligibleDonationDate'];
+  if (next is! String || !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(next)) {
+    return true;
+  }
+  final tomorrow = isoDate(DateTime(nowPh.year, nowPh.month, nowPh.day + 1));
+  return next.compareTo(tomorrow) <= 0;
+}

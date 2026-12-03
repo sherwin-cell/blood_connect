@@ -15,7 +15,7 @@ class MyOffersScreen extends StatelessWidget {
       backgroundColor: const Color(0xFFF5F7FA),
       appBar: AppBar(
         title: const Text(
-          'My donation offers',
+          'My Donation Responses',
           style: TextStyle(
             color: Colors.black87,
             fontWeight: FontWeight.bold,
@@ -27,7 +27,7 @@ class MyOffersScreen extends StatelessWidget {
         iconTheme: const IconThemeData(color: Colors.black87),
       ),
       body: user == null
-          ? const Center(child: Text('Please sign in to view your offers.'))
+          ? const Center(child: Text('Please sign in to view your responses.'))
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               children: [

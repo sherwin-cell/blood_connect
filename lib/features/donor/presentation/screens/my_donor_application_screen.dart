@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
+import '../../domain/donor_appointment.dart';
 import '../../domain/donor_screening_questions.dart';
 import '../widgets/donation_status_section.dart';
 import '../widgets/donor_appointment_section.dart';
@@ -105,6 +106,25 @@ class _ApplicationBody extends StatelessWidget {
         ?.toString(),
   );
 
+  /// The status shown at the top, in the workflow's words: an approved
+  /// applicant becomes an Active Donor after the first recorded donation.
+  String _statusDisplay() {
+    if ((data['donorActivationStatus'] ?? '').toString() == 'withdrawn') {
+      return 'No Longer a Donor';
+    }
+    if (_status() == DonorStatus.label(DonorStatus.approved) &&
+        data['isDonor'] == true) {
+      return 'Active Donor';
+    }
+    return _status();
+  }
+
+  /// The applicant's own answer; "Unknown" is shown as the workflow puts it.
+  static String _declaredType(dynamic v) {
+    final t = _text(v);
+    return t.toLowerCase() == 'unknown' ? 'Unknown (PRC will confirm)' : t;
+  }
+
   static String _text(dynamic v) {
     if (v == null) return '—';
     if (v is Timestamp) return _date(v.toDate());
@@ -115,8 +135,21 @@ class _ApplicationBody extends StatelessWidget {
 
   static String _date(DateTime d) {
     final l = d.toLocal();
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${l.year}-${two(l.month)}-${two(l.day)}';
+    const months = [
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
+    ];
+    return '${months[l.month - 1]} ${l.day}, ${l.year}';
   }
 
   static String _yesNo(dynamic v) => switch (v) {
@@ -147,7 +180,7 @@ class _ApplicationBody extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Status: ${_status()}',
+                      'Status: ${_statusDisplay()}',
                       style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.bold,
@@ -173,9 +206,11 @@ class _ApplicationBody extends StatelessWidget {
         if (data['lastDonationDate'] != null || data['lastScreening'] != null)
           const SizedBox(height: 12),
         // Walk in, or book one of PRC's slots (§3.3); approved only.
+        // Hidden during the rest period after a donation (next eligible
+        // date is in the Donation Completed card above).
         if (_status() == DonorStatus.label(DonorStatus.approved) &&
-            (data['donorActivationStatus'] ?? '').toString() !=
-                'withdrawn') ...[
+            (data['donorActivationStatus'] ?? '').toString() != 'withdrawn' &&
+            showVisitCard(data)) ...[
           DonorAppointmentSection(data: data),
           const SizedBox(height: 12),
         ],
@@ -216,24 +251,32 @@ class _ApplicationBody extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        const _SectionTitle('Blood & Donation Information'),
+        const _SectionTitle('Blood Type & Donation History'),
         _Card(
           child: Column(
             children: [
-              _Row('Blood Type (declared)', _text(data['bloodType'])),
               _Row(
-                'Available to donate',
+                'PRC-confirmed blood type',
+                _text(data['confirmedBloodType']) == '—'
+                    ? 'Not yet confirmed'
+                    : _text(data['confirmedBloodType']),
+              ),
+              _Row('Blood type you declared', _declaredType(data['bloodType'])),
+              _Row(
+                'Available to donate (when you applied)',
                 _yesNo(data['selfReportedAvailable']),
               ),
               _Row(
-                'Last donation',
-                _text(data['selfReportedLastDonationDate']),
+                'Last donation before applying',
+                _text(data['selfReportedLastDonationDate']) == '—'
+                    ? 'None'
+                    : _text(data['selfReportedLastDonationDate']),
               ),
             ],
           ),
         ),
         const SizedBox(height: 16),
-        const _SectionTitle('Health Screening'),
+        const _SectionTitle('Health Screening Answers'),
         _Card(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -260,10 +303,10 @@ class _ApplicationBody extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        const _SectionTitle('Attached Identification'),
+        const _SectionTitle('Valid ID'),
         _Card(
           child: _Row(
-            'Government ID',
+            'Valid ID',
             hasId ? 'Attached from Account Verification' : 'No ID attached',
           ),
         ),

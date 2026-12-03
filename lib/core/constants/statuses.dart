@@ -132,6 +132,15 @@ abstract final class OfferStatus {
   static const withdrawn = 'withdrawn';
   static const donated = 'donated';
 
+  /// PRC did not use the donor's donation for this request (cancelled,
+  /// already filled, or failed PRC's final check); the donation is
+  /// available for another request again.
+  static const notUsed = 'not_used';
+
+  /// offers/{id}.source of a response with already-collected blood
+  /// (Official Workflow §4.4); older offers have no source.
+  static const sourceDonation = 'donation';
+
   /// Legacy value written by an older requester-side "Accept" button.
   static const legacyAccepted = 'accepted';
 
@@ -159,8 +168,12 @@ abstract final class OfferStatus {
       status?.trim().toLowerCase() == rejected &&
       rejectionReason?.trim().toLowerCase() == closedByCancellation;
 
-  /// Short label for status chips.
-  static String label(String? status, {String? rejectionReason}) {
+  /// Short label for status chips. [source] is offers/{id}.source.
+  static String label(
+    String? status, {
+    String? rejectionReason,
+    String? source,
+  }) {
     switch (status?.trim().toLowerCase()) {
       case pending:
         return 'Waiting for PRC';
@@ -177,7 +190,13 @@ abstract final class OfferStatus {
       case withdrawn:
         return 'Withdrawn';
       case donated:
-        return 'Donated';
+        // A response assigns blood the donor already gave (§4.5); PRC
+        // still processes and releases it.
+        return source?.trim().toLowerCase() == sourceDonation
+            ? 'Assigned to this request'
+            : 'Donated';
+      case notUsed:
+        return 'Not used – available again';
       default:
         return status ?? 'Unknown';
     }

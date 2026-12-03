@@ -47,8 +47,9 @@ class _MyOffersSectionState extends State<MyOffersSection> {
   ) async {
     final confirmed = await confirmActivityAction(
       context,
-      title: 'Withdraw this offer?',
+      title: 'Withdraw this older offer?',
       message:
+          'This offer was made before donors responded with donated blood. '
           'PRC will see that you are no longer available for this request.',
       confirmLabel: 'Withdraw',
     );
@@ -85,8 +86,9 @@ class _MyOffersSectionState extends State<MyOffersSection> {
             child: Center(
               child: Text(
                 snapshot.connectionState == ConnectionState.waiting
-                    ? 'Loading your offers...'
-                    : 'You have not offered to donate yet.',
+                    ? 'Loading your responses...'
+                    : 'You have not chosen a request for your donated '
+                          'blood yet.',
                 style: const TextStyle(color: Colors.grey),
               ),
             ),
@@ -98,7 +100,7 @@ class _MyOffersSectionState extends State<MyOffersSection> {
           children: [
             const SizedBox(height: 24),
             const Text(
-              'My donation offers',
+              'My Donation Responses',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
@@ -113,8 +115,8 @@ class _MyOffersSectionState extends State<MyOffersSection> {
     final data = offer.data();
     final status = data['status'] as String?;
     final neededBy = formatActivityDate(data['neededByDate']);
+    // No blood component: donors never see it (Official Workflow §4.3).
     final details = [
-      if (data['component'] != null) data['component'].toString(),
       if (data['hospitalName'] != null) data['hospitalName'].toString(),
       if (neededBy != null) 'Needed by $neededBy',
     ].join(' · ');
@@ -124,7 +126,7 @@ class _MyOffersSectionState extends State<MyOffersSection> {
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
-        title: Text('Offer for $bloodType request'),
+        title: Text('$bloodType blood request'),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -133,6 +135,7 @@ class _MyOffersSectionState extends State<MyOffersSection> {
             OfferStatusChip(
               status: status,
               rejectionReason: data['rejectionReason'] as String?,
+              source: data['source'] as String?,
             ),
           ],
         ),
@@ -158,9 +161,13 @@ class OfferStatusChip extends StatelessWidget {
     super.key,
     required this.status,
     this.rejectionReason,
+    this.source,
   });
 
   final String? status;
+
+  /// offers/{id}.source: "donation" for a response with donated blood.
+  final String? source;
 
   /// "request_cancelled": PRC closed the offer because the request was
   /// cancelled (X2), shown as "Request cancelled" instead of "Not selected".
@@ -171,7 +178,9 @@ class OfferStatusChip extends StatelessWidget {
     final color = switch (status?.trim().toLowerCase()) {
       OfferStatus.approved || OfferStatus.legacyAccepted => Colors.green,
       OfferStatus.donated => Colors.teal,
-      OfferStatus.rejected || OfferStatus.withdrawn => Colors.grey,
+      OfferStatus.rejected ||
+      OfferStatus.withdrawn ||
+      OfferStatus.notUsed => Colors.grey,
       _ => Colors.orange,
     };
 
@@ -182,7 +191,11 @@ class OfferStatusChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
       ),
       child: Text(
-        OfferStatus.label(status, rejectionReason: rejectionReason),
+        OfferStatus.label(
+          status,
+          rejectionReason: rejectionReason,
+          source: source,
+        ),
         style: TextStyle(
           color: color.shade800,
           fontWeight: FontWeight.w600,

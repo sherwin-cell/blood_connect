@@ -38,20 +38,29 @@ class PillSwitcher<T> extends StatelessWidget {
                   onTap: () => onChanged(value),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 180),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 10,
+                      horizontal: 6,
+                    ),
                     decoration: BoxDecoration(
                       color: value == selected ? softRed : Colors.transparent,
                       borderRadius: BorderRadius.circular(999),
                     ),
                     alignment: Alignment.center,
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: value == selected
-                            ? FontWeight.bold
-                            : FontWeight.w500,
-                        color: value == selected ? red : Colors.black54,
+                    // One line on narrow phones: a long label shrinks a
+                    // little instead of wrapping.
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: value == selected
+                              ? FontWeight.bold
+                              : FontWeight.w500,
+                          color: value == selected ? red : Colors.black54,
+                        ),
                       ),
                     ),
                   ),

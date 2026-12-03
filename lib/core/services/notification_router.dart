@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
+import '../../features/announcements/presentation/screens/announcements_screen.dart';
 import '../../features/blood_request/presentation/screens/blood_request_detail_screen.dart';
 import '../../features/chat/presentation/screens/prc_chat_room_screen.dart';
 import '../../features/donor/presentation/screens/matched_donor_detail_screen.dart';
@@ -19,6 +20,7 @@ abstract final class NotificationRoute {
   static const myOffers = 'my_offers';
   static const chat = 'chat';
   static const home = 'home';
+  static const announcements = 'announcements';
 }
 
 /// Opens the screen a notification points to.
@@ -91,6 +93,10 @@ class NotificationRouter {
             builder: (_) =>
                 PrcChatRoomScreen(chatId: chatId, otherUserName: name),
           ),
+        );
+      case NotificationRoute.announcements:
+        navigator.push(
+          MaterialPageRoute(builder: (_) => const AnnouncementsScreen()),
         );
       case NotificationRoute.activity:
         requestedTab.value = 1;
@@ -169,7 +175,7 @@ class NotificationRouter {
       return NotificationRoute.myOffers;
     }
     if (type == 'request_open') return NotificationRoute.request;
-    if (type == 'announcement') return NotificationRoute.home;
+    if (type == 'announcement') return NotificationRoute.announcements;
     return NotificationRoute.activity;
   }
 

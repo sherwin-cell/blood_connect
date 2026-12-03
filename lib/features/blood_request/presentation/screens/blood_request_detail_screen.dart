@@ -9,7 +9,7 @@ import '../../domain/request_summary.dart';
 import '../widgets/request_progress_widgets.dart';
 
 /// Donor-facing view of one open blood request (from a "new matching
-/// request" notification, Urgent Requests or the Blood Requester list).
+/// request" notification, Urgent Requests or the Blood Requests list).
 ///
 /// Shows only the anonymised `request_summaries` entry: no patient name,
 /// requester contact or documents. PRC shares contact details after it
@@ -254,19 +254,20 @@ class _BloodRequestDetailScreenState extends State<BloodRequestDetailScreen> {
           },
           text: switch (access) {
             RequestAccess.full =>
-              'For the patient\'s privacy, PRC shares contact details only '
-                  'after it confirms your offer.',
+              'For the patient\'s privacy, only limited details are shown. '
+                  'PRC-Sorsogon coordinates everything; donors and requesters '
+                  'never contact each other.',
             RequestAccess.checking => 'Checking your donor details…',
             RequestAccess.noBloodType =>
               'PRC hasn\'t recorded your blood type yet. Until it does, '
-                  'request details are hidden and you cannot offer to '
-                  'donate. You can still help by inviting friends to '
+                  'request details are hidden and you cannot respond with '
+                  'donated blood. You can still help by inviting friends to '
                   'Blood-Connect.',
             RequestAccess.differentBloodType =>
               'This request needs ${r.bloodType} blood, which does not '
-                  'match your recorded blood type, so its details are '
-                  'hidden and you cannot offer to donate. You can still '
-                  'help by inviting friends to Blood-Connect.',
+                  'match your PRC-confirmed blood type, so its details are '
+                  'hidden and you cannot respond with your donated blood. '
+                  'You can still help by inviting friends to Blood-Connect.',
           },
         ),
         const SizedBox(height: 20),

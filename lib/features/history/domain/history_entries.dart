@@ -52,6 +52,25 @@ String? _text(dynamic value) {
   return s.isEmpty ? null : s;
 }
 
+/// A real blood type (A+ ... O-), never the application's "Unknown".
+String? _bloodType(dynamic value) {
+  final t = _text(value)?.toUpperCase();
+  if (t == null || t == 'UNKNOWN') return null;
+  return t;
+}
+
+/// "whole_blood" -> "Whole Blood"; missing -> "Whole Blood".
+String _donationTypeLabel(dynamic value) {
+  final t = _text(value);
+  if (t == null) return 'Whole Blood';
+  return t
+      .replaceAll('_', ' ')
+      .split(' ')
+      .where((w) => w.isNotEmpty)
+      .map((w) => '${w[0].toUpperCase()}${w.substring(1).toLowerCase()}')
+      .join(' ');
+}
+
 int _units(dynamic value, {int fallback = 1}) {
   if (value is num) return value.toInt();
   if (value is String) return int.tryParse(value.trim()) ?? fallback;
@@ -184,6 +203,10 @@ class RequestHistoryEntry {
 
 /// Where a donation record came from.
 enum DonationSource {
+  /// A donation PRC recorded at a visit (`donations/{id}`, W15): the
+  /// PRC-confirmed blood type, units and collection date.
+  donationRecord,
+
   /// A donor offer on a blood request (`blood_requests/{id}/offers`).
   offer,
 
@@ -246,6 +269,9 @@ class DonationHistoryEntry {
   static DonationHistoryEntry? fromOffer(String id, Map<String, dynamic> data) {
     final status = data['status']?.toString().trim().toLowerCase() ?? '';
     if (!pastOfferStatuses.contains(status)) return null;
+    // A response with an already-collected donation: the donation record
+    // is the history entry (it carries the request it went to).
+    if (_text(data['donationId']) != null) return null;
 
     final date = readHistoryDate(
       switch (status) {
@@ -262,8 +288,9 @@ class DonationHistoryEntry {
       source: DonationSource.offer,
       status: status,
       bloodType:
-          _text(data['donorBloodType']) ??
-          _text(data['requestBloodType']) ??
+          _bloodType(data['confirmedBloodType']) ??
+          _bloodType(data['donorBloodType']) ??
+          _bloodType(data['requestBloodType']) ??
           '—',
       donationType: _text(data['component']) ?? 'Whole Blood',
       units: _units(data['units'], fallback: 1),
@@ -290,7 +317,10 @@ class DonationHistoryEntry {
       id: uid,
       source: DonationSource.donorActivation,
       status: OfferStatus.donated,
-      bloodType: _text(donor?['bloodType']) ?? '—',
+      bloodType:
+          _bloodType(donor?['confirmedBloodType']) ??
+          _bloodType(donor?['bloodType']) ??
+          'Not yet confirmed',
       donationType: 'Whole Blood',
       units: _units(collection['units'], fallback: 1),
       facility: prcFacility,
@@ -299,15 +329,50 @@ class DonationHistoryEntry {
     );
   }
 
-  /// Offers plus the activation donation, newest first.
+  /// A donation PRC recorded at a visit (`donations/{id}`).
+  static DonationHistoryEntry? fromDonation(
+    String id,
+    Map<String, dynamic> data,
+  ) {
+    final outcome = data['outcome']?.toString().trim().toLowerCase();
+    if (outcome != null && outcome.isNotEmpty && outcome != 'completed') {
+      return null;
+    }
+    return DonationHistoryEntry(
+      id: id,
+      source: DonationSource.donationRecord,
+      status: OfferStatus.donated,
+      bloodType: _bloodType(data['confirmedBloodType']) ?? '—',
+      donationType: _donationTypeLabel(data['donationType']),
+      units: _units(data['units'], fallback: 1),
+      facility: prcFacility,
+      date: readHistoryDate(data['collectionDate']),
+      requestId: _text(data['allocatedRequestId']),
+      notes: _text(data['collectionNotes']),
+    );
+  }
+
+  /// Donation records, past offers and the activation donation, newest
+  /// first. The activation collection is left out when its donation record
+  /// is listed (the first donation is recorded in both places).
   static List<DonationHistoryEntry> combine({
     required String uid,
     required Iterable<MapEntry<String, Map<String, dynamic>>> offers,
     Map<String, dynamic>? donor,
+    Iterable<MapEntry<String, Map<String, dynamic>>> donations = const [],
   }) {
+    final records = [for (final d in donations) ?fromDonation(d.key, d.value)];
+    final collection = donor?['collection'];
+    final activationDonationId = collection is Map
+        ? _text(collection['donationId'])
+        : null;
+    final activationListed =
+        activationDonationId != null &&
+        records.any((r) => r.id == activationDonationId);
     final list = [
+      ...records,
       for (final offer in offers) ?fromOffer(offer.key, offer.value),
-      ?fromDonorProfile(uid, donor),
+      if (!activationListed) ?fromDonorProfile(uid, donor),
     ];
     list.sort((a, b) => _newestFirst(a.date, b.date));
     return list;
