@@ -130,7 +130,10 @@ class _CompatibleRequestsScreenState extends State<CompatibleRequestsScreen> {
         stream: _state,
         builder: (context, stateSnap) {
           final state = stateSnap.data;
-          final children = <Widget>[const _HelpBanner(), const SizedBox(height: 16)];
+          final children = <Widget>[
+            const _HelpBanner(),
+            const SizedBox(height: 16),
+          ];
 
           if (state == null) {
             children.add(_loading());

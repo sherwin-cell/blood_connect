@@ -17,7 +17,9 @@ void main() {
 
   test('a donation PRC did not use for the request has a readable label', () {
     expect(OfferStatus.label('not_used'), 'Not used – available again');
-    expect(OfferStatus.label('not_used', source: 'donation'),
-        'Not used – available again');
+    expect(
+      OfferStatus.label('not_used', source: 'donation'),
+      'Not used – available again',
+    );
   });
 }

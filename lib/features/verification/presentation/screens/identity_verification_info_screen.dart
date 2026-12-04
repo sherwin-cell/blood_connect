@@ -284,52 +284,6 @@ class _Hero extends StatelessWidget {
   }
 }
 
-class _Chip extends StatelessWidget {
-  const _Chip(this.icon, this.label, {this.wrapText = false});
-
-  final IconData icon;
-  final String label;
-
-  /// Only for a chip given a bounded width (e.g. inside Expanded):
-  /// a Flexible label under unbounded width throws at layout time.
-  final bool wrapText;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Text(
-      label,
-      style: const TextStyle(
-        fontSize: 12,
-        fontWeight: FontWeight.w700,
-        color: _ink,
-        height: 1.25,
-      ),
-    );
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(30),
-        boxShadow: [
-          BoxShadow(
-            color: _red.withValues(alpha: 0.06),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 18, color: _red),
-          const SizedBox(width: 8),
-          if (wrapText) Flexible(child: text) else text,
-        ],
-      ),
-    );
-  }
-}
-
 class _SectionHeader extends StatelessWidget {
   const _SectionHeader(this.text);
 

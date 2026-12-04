@@ -104,9 +104,7 @@ class DonorStatusCardData {
         tone: DonorStatusTone.waiting,
       );
     }
-    final availability = donor['donationAvailabilityStatus']
-        ?.toString()
-        .trim();
+    final availability = donor['donationAvailabilityStatus']?.toString().trim();
     // Same meaning as the admin portal's "Medical Hold".
     if (availability == 'medical_hold') {
       return (value: 'On hold by PRC', tone: DonorStatusTone.blocked);
