@@ -17,6 +17,9 @@ void main() {
       'Health Screening',
       'Review & Submit',
     ]) {
+      // From the top each time: the list is longer than one screen.
+      await tester.drag(find.byType(Scrollable), const Offset(0, 5000));
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(find.text(step), 100);
       expect(find.text(step), findsOneWidget);
     }
@@ -29,6 +32,14 @@ void main() {
       await tester.scrollUntilVisible(find.text(requirement), 100);
       expect(find.text(requirement), findsOneWidget);
     }
+
+    // The rest of the journey after the four form steps.
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('apply-donor-after-submit')),
+      100,
+    );
+    expect(find.text('AFTER YOU SUBMIT'), findsOneWidget);
+    expect(find.text('Active donor'), findsOneWidget);
 
     expect(find.byTooltip('Help'), findsOneWidget);
     expect(find.text('Get Started'), findsOneWidget);

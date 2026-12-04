@@ -82,6 +82,8 @@ class ApplyDonorWelcomeScreen extends StatelessWidget {
                       step: _steps[i],
                       isLast: i == _steps.length - 1,
                     ),
+                  const SizedBox(height: 8),
+                  const _AfterSubmit(),
                   const SizedBox(height: 20),
                   const _SectionLabel('CAN I DONATE?'),
                   const SizedBox(height: 10),
@@ -451,6 +453,83 @@ class _StepTile extends StatelessWidget {
                 ],
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// What happens after the four form steps: the rest of the donor journey
+/// (the same stages as My Donor Application's journey card).
+class _AfterSubmit extends StatelessWidget {
+  const _AfterSubmit();
+
+  static const _stages = [
+    (Icons.fact_check_outlined, 'PRC review'),
+    (Icons.event_available_outlined, 'Visit PRC'),
+    (Icons.monitor_heart_outlined, 'Screening & donation'),
+    (Icons.favorite_border, 'Active donor'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('apply-donor-after-submit'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _greenSoft,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _greenLine),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'AFTER YOU SUBMIT',
+            style: TextStyle(
+              fontSize: 10,
+              letterSpacing: 0.8,
+              fontWeight: FontWeight.w800,
+              color: _green,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < _stages.length; i++) ...[
+                Expanded(
+                  child: Column(
+                    children: [
+                      Icon(_stages[i].$1, size: 20, color: _green),
+                      const SizedBox(height: 4),
+                      Text(
+                        _stages[i].$2,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          height: 1.2,
+                          fontWeight: FontWeight.w600,
+                          color: _ink,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (i < _stages.length - 1)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 3),
+                    child: Icon(Icons.chevron_right, size: 16, color: _muted),
+                  ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'Follow each step in My Donor Application. You get a notification '
+            'whenever PRC moves you forward.',
+            style: TextStyle(fontSize: 12, height: 1.35, color: _muted),
           ),
         ],
       ),

@@ -33,17 +33,25 @@ void main() {
   ) async {
     await pump(tester, submitted);
 
-    expect(find.text('Status: Pending review'), findsOneWidget);
+    expect(find.text('Waiting for PRC review'), findsOneWidget);
+    expect(find.byKey(const Key('donor-journey-card')), findsOneWidget);
     expect(
       find.byKey(const Key('donor-application-read-only-notice')),
       findsOneWidget,
     );
     expect(find.text(donorApplicationReadOnlyNotice), findsOneWidget);
-    expect(find.text('Juan Dela Cruz'), findsOneWidget);
+    // Name in the section summary and in the details.
+    expect(find.text('Juan Dela Cruz'), findsWidgets);
 
     final list = find.byType(Scrollable).first;
     await tester.scrollUntilVisible(find.text('O+'), 200, scrollable: list);
     expect(find.text('O+'), findsOneWidget);
+    final idSection = find.byKey(const Key('donor-valid-id'));
+    await tester.scrollUntilVisible(idSection, 200, scrollable: list);
+    await tester.tap(
+      find.descendant(of: idSection, matching: find.text('Valid ID')),
+    );
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Attached from Account Verification'),
       200,
@@ -56,6 +64,17 @@ void main() {
     tester,
   ) async {
     await pump(tester, submitted);
+
+    // Collapsed with a summary; tap to open.
+    final section = find.byKey(const Key('donor-screening-answers'));
+    await tester.scrollUntilVisible(
+      section,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.textContaining('1 Yes'), findsOneWidget);
+    await tester.tap(find.text('Health screening answers'));
+    await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(
       find.textContaining('11. [For Females]'),
@@ -81,6 +100,30 @@ void main() {
     expect(find.text('You have not applied as a donor yet.'), findsOneWidget);
   });
 
+  testWidgets('journey card: approved applicant is told to book a visit', (
+    tester,
+  ) async {
+    await pump(tester, {...submitted, 'applicationStatus': 'approved'});
+
+    expect(find.text('Approved · book your visit'), findsOneWidget);
+    expect(find.textContaining('Book a visit below'), findsOneWidget);
+  });
+
+  testWidgets('journey card: rejected shows where it stopped', (tester) async {
+    await pump(tester, {
+      ...submitted,
+      'applicationStatus': 'rejected',
+      'reapplicationAllowed': true,
+    });
+
+    expect(find.text('Application not approved'), findsOneWidget);
+    expect(find.text('Rejected'), findsOneWidget);
+    expect(
+      find.textContaining('PRC allows you to apply again'),
+      findsOneWidget,
+    );
+  });
+
   test('review-screen warning uses the Official Workflow wording', () {
     expect(
       donorApplicationReadOnlyWarning,
@@ -101,7 +144,8 @@ void main() {
       'confirmedBloodType': 'A+',
     });
 
-    expect(find.text('Status: Active Donor'), findsOneWidget);
+    expect(find.byKey(const Key('donor-journey-title')), findsOneWidget);
+    expect(find.text('Active donor'), findsWidgets);
     final list = find.byType(Scrollable).first;
     await tester.scrollUntilVisible(
       find.text('PRC-confirmed blood type'),
